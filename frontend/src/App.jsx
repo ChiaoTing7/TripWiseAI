@@ -1,6 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
 import TripPlanner from './TripPlanner.jsx'
+import { DashboardPage, ItineraryResultsPage, MyTripsPage } from './TravelPages.jsx'
+import AuthPage from './AuthPages.jsx'
+import { getSession, signOutMock } from './authStore.js'
 
 const destinations = [
   { name: 'Japan', place: 'East Asia', description: 'Quiet temples, neon nights, and a world of little discoveries.', image: 'https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=1000&q=85', alt: 'Traditional Japanese street with a pagoda in the distance', days: '10–14 days', icon: '✳' },
@@ -49,9 +52,10 @@ function ButtonLink({ href, children, variant = 'primary', className = '' }) {
 
 function Navigation() {
   const [menuOpen, setMenuOpen] = useState(false)
+  const session = getSession()
   const closeMenu = () => setMenuOpen(false)
-  const links = [['Explore', '#destinations'], ['How it works', '#how-it-works'], ['Features', '#features']]
-  return <header className="site-header" id="top"><div className="nav-shell"><Brand /><button className="menu-toggle" type="button" aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} aria-controls="primary-navigation" onClick={() => setMenuOpen((open) => !open)}><Icon name={menuOpen ? 'close' : 'menu'} size={23} /></button><nav className={`nav-content${menuOpen ? ' nav-content--open' : ''}`} id="primary-navigation" aria-label="Main navigation"><div className="nav-links">{links.map(([label, href]) => <a key={label} href={href} onClick={closeMenu}>{label}</a>)}</div><div className="nav-actions"><a className="sign-in-link" href="#get-started" onClick={closeMenu}>Sign In</a><ButtonLink href="/planner" className="nav-cta">Get Started <Icon name="arrow" size={16} /></ButtonLink></div></nav></div></header>
+  const links = [...(session ? [['Dashboard', '/dashboard'], ['My Trips', '/trips']] : []), ['Explore', '#destinations'], ['How it works', '#how-it-works'], ['Features', '#features']]
+  return <header className="site-header" id="top"><div className="nav-shell"><Brand /><button className="menu-toggle" type="button" aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} aria-controls="primary-navigation" onClick={() => setMenuOpen((open) => !open)}><Icon name={menuOpen ? 'close' : 'menu'} size={23} /></button><nav className={`nav-content${menuOpen ? ' nav-content--open' : ''}`} id="primary-navigation" aria-label="Main navigation"><div className="nav-links">{links.map(([label, href]) => <a key={label} href={href} onClick={closeMenu}>{label}</a>)}</div><div className="nav-actions">{session ? <button className="sign-in-link nav-sign-out" type="button" onClick={() => { signOutMock(); closeMenu(); window.location.assign('/') }}>Sign Out</button> : <a className="sign-in-link" href="/signin" onClick={closeMenu}>Sign In</a>}<ButtonLink href="/planner" className="nav-cta">Get Started <Icon name="arrow" size={16} /></ButtonLink></div></nav></div></header>
 }
 
 function TripPreview() {
@@ -87,8 +91,24 @@ function Footer() {
 }
 
 function App() {
-  if (window.location.pathname === '/planner') return <TripPlanner />
+  const pathname = window.location.pathname
+  const session = getSession()
+  if (pathname === '/planner') return <TripPlanner />
+  if (pathname === '/signin' || pathname === '/sign-in') return <AuthPage mode="signin" />
+  if (pathname === '/signup' || pathname === '/sign-up') return <AuthPage mode="signup" />
+  if (pathname === '/forgot-password') return <AuthPage mode="forgot" />
+  if (pathname === '/dashboard') return <ProtectedPage session={session}><DashboardPage /></ProtectedPage>
+  if (pathname === '/trips') return <ProtectedPage session={session}><MyTripsPage /></ProtectedPage>
+  const itineraryMatch = pathname.match(/^\/itinerary\/([^/]+)\/?$/)
+  if (itineraryMatch) return <ItineraryResultsPage tripId={decodeURIComponent(itineraryMatch[1])} />
   return <><Navigation /><main><div className="hero-shell"><Hero /></div><div className="page-shell"><Destinations /></div><HowItWorks /><div className="page-shell"><Features /></div><FinalCallout /></main><Footer /></>
+}
+
+function ProtectedPage({ session, children }) {
+  useEffect(() => {
+    if (!session) window.location.replace(`/signin?next=${encodeURIComponent(window.location.pathname)}`)
+  }, [session])
+  return session ? children : <main className="protected-redirect" role="status">Taking you to your sign in…</main>
 }
 
 export default App

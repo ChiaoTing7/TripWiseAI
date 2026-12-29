@@ -1,7 +1,13 @@
 import { useState } from 'react'
+import { getSession } from './authStore.js'
+import { createTripFromPreferences, getTripById } from './tripStore.js'
 import './TripPlanner.css'
 
-const today = new Date().toISOString().slice(0, 10)
+function toISODate(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+const today = toISODate(new Date())
 
 const suggestions = [
   { name: 'Kyoto', country: 'Japan', image: 'https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=180&q=75' },
@@ -52,6 +58,63 @@ function PlannerIcon({ name, size = 18 }) {
   return <svg {...shared}>{shape[name] || shape.spark}</svg>
 }
 
+function dateFromISO(value) {
+  if (!value) return null
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
+
+function formatInputDate(value) {
+  const date = dateFromISO(value)
+  return date ? new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date) : ''
+}
+
+const weekdayLabels = Array.from({ length: 7 }, (_, index) => new Intl.DateTimeFormat('en-GB', { weekday: 'short' }).format(new Date(2024, 0, index + 1)))
+
+function CalendarDateInput({ id, label, value, min, onChange, error }) {
+  const [open, setOpen] = useState(false)
+  const [displayMonth, setDisplayMonth] = useState(() => {
+    const selected = dateFromISO(value)
+    const initial = selected || new Date()
+    return new Date(initial.getFullYear(), initial.getMonth(), 1)
+  })
+  const year = displayMonth.getFullYear()
+  const month = displayMonth.getMonth()
+  const firstWeekdayOffset = (new Date(year, month, 1).getDay() + 6) % 7
+  const dayCount = new Date(year, month + 1, 0).getDate()
+  const cells = [...Array(firstWeekdayOffset).fill(null), ...Array.from({ length: dayCount }, (_, index) => index + 1)]
+  const minValue = min || ''
+
+  const openCalendar = () => {
+    const selected = dateFromISO(value)
+    const initial = selected || new Date()
+    setDisplayMonth(new Date(initial.getFullYear(), initial.getMonth(), 1))
+    setOpen(true)
+  }
+
+  return <div className="date-picker-control">
+    <button id={id} className="date-picker-trigger" type="button" aria-label={`${label}, ${value ? formatInputDate(value) : 'choose a date'}`} aria-haspopup="dialog" aria-expanded={open} aria-invalid={Boolean(error)} onClick={open ? () => setOpen(false) : openCalendar}>
+      <PlannerIcon name="calendar" size={18} />
+      <span>{value ? formatInputDate(value) : 'DD/MM/YYYY'}</span>
+    </button>
+    {open && <section className="date-picker-popover" role="dialog" aria-label={`${label} calendar`}>
+      <div className="date-picker-month-row"><button type="button" aria-label="Previous month" onClick={() => setDisplayMonth(new Date(year, month - 1, 1))}>‹</button><strong>{new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(displayMonth)}</strong><button type="button" aria-label="Next month" onClick={() => setDisplayMonth(new Date(year, month + 1, 1))}>›</button></div>
+      <div className="date-picker-calendar-grid date-picker-weekdays" aria-hidden="true">{weekdayLabels.map((weekday) => <span key={weekday}>{weekday}</span>)}</div>
+      <div className="date-picker-calendar-grid" aria-label={new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(displayMonth)}>{cells.map((day, index) => {
+        if (!day) return <span className="date-picker-empty-cell" key={`empty-${index}`} aria-hidden="true" />
+        const date = new Date(year, month, day)
+        const isoDate = toISODate(date)
+        const isSelected = value === isoDate
+        const isToday = today === isoDate
+        const disabled = Boolean(minValue && isoDate < minValue)
+        const fullDate = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(date)
+        return <button key={isoDate} type="button" aria-label={fullDate} aria-pressed={isSelected} disabled={disabled} className={`${isSelected ? 'is-selected' : ''}${isToday ? ' is-today' : ''}`} onClick={() => { onChange(isoDate); setOpen(false) }}>{day}</button>
+      })}</div>
+      <button className="date-picker-close" type="button" onClick={() => setOpen(false)}>Close calendar</button>
+    </section>}
+  </div>
+}
+
 function PlannerBrand() {
   return <a className="planner-brand" href="/" aria-label="TripWise AI home"><span className="planner-brand-mark"><PlannerIcon name="compass" size={24} /><i /></span><span>tripwise<span>ai</span></span></a>
 }
@@ -91,7 +154,7 @@ function DestinationStep({ destinations, setDestinations, error }) {
 }
 
 function DatesStep({ form, update, errors }) {
-  return <><StepIntro kicker="WHEN THE DAYDREAM HAPPENS" title={<>When are you<br /><em>heading out?</em></>} description="A rough idea is just fine. Pick your dates and we’ll shape a trip around the time you have." /><div className="date-fields"><label className={`planner-input-wrap${errors.startDate ? ' has-error' : ''}`} htmlFor="start-date"><span className="planner-label">Departure <small>Start date</small></span><span className="input-with-icon"><PlannerIcon name="calendar" size={18} /><input id="start-date" type="date" min={today} value={form.startDate} onChange={(event) => update('startDate', event.target.value)} /></span>{errors.startDate && <small className="field-error">{errors.startDate}</small>}</label><span className="date-connector" aria-hidden="true">to</span><label className={`planner-input-wrap${errors.endDate ? ' has-error' : ''}`} htmlFor="end-date"><span className="planner-label">Return <small>Last day</small></span><span className="input-with-icon"><PlannerIcon name="calendar" size={18} /><input id="end-date" type="date" min={form.startDate || today} value={form.endDate} onChange={(event) => update('endDate', event.target.value)} /></span>{errors.endDate && <small className="field-error">{errors.endDate}</small>}</label></div><div className="planner-hint"><PlannerIcon name="spark" size={17} /><span>Not sure yet? Choose your best guess. You can change your dates later.</span></div></>
+  return <><StepIntro kicker="WHEN THE DAYDREAM HAPPENS" title={<>When are you<br /><em>heading out?</em></>} description="A rough idea is just fine. Pick your dates and we’ll shape a trip around the time you have." /><div className="date-fields"><div className={`planner-input-wrap${errors.startDate ? ' has-error' : ''}`}><span className="planner-label" id="start-date-label">Departure <small>Start date</small></span><CalendarDateInput id="start-date" label="Departure date" value={form.startDate} min={today} onChange={(value) => update('startDate', value)} error={errors.startDate} />{errors.startDate && <small className="field-error" role="alert">{errors.startDate}</small>}</div><span className="date-connector" aria-hidden="true">to</span><div className={`planner-input-wrap${errors.endDate ? ' has-error' : ''}`}><span className="planner-label" id="end-date-label">Return <small>Last day</small></span><CalendarDateInput id="end-date" label="Return date" value={form.endDate} min={form.startDate || today} onChange={(value) => update('endDate', value)} error={errors.endDate} />{errors.endDate && <small className="field-error" role="alert">{errors.endDate}</small>}</div></div><div className="planner-hint"><PlannerIcon name="spark" size={17} /><span>Not sure yet? Choose your best guess. You can change your dates later.</span></div></>
 }
 
 function Counter({ label, description, value, onChange, min, max, icon }) {
@@ -119,11 +182,11 @@ function ReviewRow({ label, value, onEdit }) {
   return <div className="review-row"><div><span className="review-label">{label}</span><strong>{value}</strong></div><button type="button" onClick={onEdit}>Edit</button></div>
 }
 
-function ReviewStep({ form, onEdit, generated }) {
+function ReviewStep({ form, onEdit }) {
   const duration = form.startDate && form.endDate ? Math.max(1, Math.round((new Date(`${form.endDate}T00:00:00`) - new Date(`${form.startDate}T00:00:00`)) / 86400000) + 1) : 0
   const budget = budgetLevels.find((level) => level.id === form.budget)
-  const formattedDate = (date) => date ? new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not set'
-  return <><StepIntro kicker="A LITTLE LOOK BEFORE YOU GO" title={<>Your trip is<br /><em>taking shape.</em></>} description="Here’s the outline so far. Anything you’d like to change? Just hop back to that step." />{generated && <div className="planner-success" role="status"><span><PlannerIcon name="check" size={17} /></span><div><strong>Your trip brief is ready.</strong><p>This is a mock confirmation. Itinerary generation will be connected in a later step.</p></div></div>}<div className="review-card"><ReviewRow label="YOUR DESTINATIONS" value={form.destinations.join('  →  ')} onEdit={() => onEdit(0)} /><ReviewRow label="WHEN" value={`${formattedDate(form.startDate)} — ${formattedDate(form.endDate)}${duration ? ` · ${duration} days` : ''}`} onEdit={() => onEdit(1)} /><ReviewRow label="YOUR TRAVELLERS" value={`${form.adults} ${form.adults === 1 ? 'adult' : 'adults'}${form.children ? `, ${form.children} ${form.children === 1 ? 'child' : 'children'}` : ''}`} onEdit={() => onEdit(2)} /><ReviewRow label="BUDGET FEEL" value={`${budget.title} · ${form.currency}`} onEdit={() => onEdit(3)} /><ReviewRow label="THINGS YOU LOVE" value={form.interests.join(' · ')} onEdit={() => onEdit(4)} /><ReviewRow label="YOUR PACE" value={form.pace[0].toUpperCase() + form.pace.slice(1)} onEdit={() => onEdit(5)} /></div><p className="review-mock-note"><span className="disclosure-dot" /> Preferences are saved in this page session only. Sample prices and travel ideas are not verified live.</p></>
+  const formattedDate = (date) => date ? new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not set'
+  return <><StepIntro kicker="A LITTLE LOOK BEFORE YOU GO" title={<>Your trip is<br /><em>taking shape.</em></>} description="Here’s the outline so far. Anything you’d like to change? Just hop back to that step." /><div className="review-card"><ReviewRow label="YOUR DESTINATIONS" value={form.destinations.join('  →  ')} onEdit={() => onEdit(0)} /><ReviewRow label="WHEN" value={`${formattedDate(form.startDate)} — ${formattedDate(form.endDate)}${duration ? ` · ${duration} days` : ''}`} onEdit={() => onEdit(1)} /><ReviewRow label="YOUR TRAVELLERS" value={`${form.adults} ${form.adults === 1 ? 'adult' : 'adults'}${form.children ? `, ${form.children} ${form.children === 1 ? 'child' : 'children'}` : ''}`} onEdit={() => onEdit(2)} /><ReviewRow label="BUDGET FEEL" value={`${budget.title} · ${form.currency}`} onEdit={() => onEdit(3)} /><ReviewRow label="THINGS YOU LOVE" value={form.interests.join(' · ')} onEdit={() => onEdit(4)} /><ReviewRow label="YOUR PACE" value={form.pace[0].toUpperCase() + form.pace.slice(1)} onEdit={() => onEdit(5)} /></div><p className="review-mock-note"><span className="disclosure-dot" /> Your preferences stay in this browser. Sample prices and travel ideas are not verified live.</p></>
 }
 
 function PlannerSidebar({ form, currentStep }) {
@@ -133,10 +196,22 @@ function PlannerSidebar({ form, currentStep }) {
 
 function TripPlanner() {
   const [currentStep, setCurrentStep] = useState(0)
-  const [form, setForm] = useState({ destinations: [], startDate: '', endDate: '', adults: 2, children: 0, budget: 'moderate', currency: 'USD', interests: [], pace: 'balanced' })
+  const session = getSession()
+  const editingId = new URLSearchParams(window.location.search).get('edit')
+  const existingTrip = editingId ? getTripById(editingId, session?.userId) : null
+  const [form, setForm] = useState(() => existingTrip ? {
+    destinations: existingTrip.destinations,
+    startDate: existingTrip.startDate,
+    endDate: existingTrip.endDate,
+    adults: existingTrip.adults,
+    children: existingTrip.children,
+    budget: existingTrip.budget,
+    currency: existingTrip.currency,
+    interests: existingTrip.interests,
+    pace: existingTrip.pace,
+  } : { destinations: [], startDate: '', endDate: '', adults: 2, children: 0, budget: 'moderate', currency: 'MYR', interests: [], pace: 'balanced' })
   const [errors, setErrors] = useState({})
-  const [generated, setGenerated] = useState(false)
-  const update = (field, value) => { setForm((previous) => ({ ...previous, [field]: value })); setErrors((previous) => ({ ...previous, [field]: '' })); setGenerated(false) }
+  const update = (field, value) => { setForm((previous) => ({ ...previous, [field]: value })); setErrors((previous) => ({ ...previous, [field]: '' })) }
   const validate = () => {
     const nextErrors = {}
     if (currentStep === 0 && form.destinations.length === 0) nextErrors.destinations = 'Add at least one destination or choose a suggestion.'
@@ -160,10 +235,10 @@ function TripPlanner() {
     <BudgetStep key="budget" form={form} update={update} />,
     <InterestsStep key="interests" form={form} update={update} errors={errors} />,
     <PaceStep key="pace" form={form} update={update} />,
-    <ReviewStep key="review" form={form} onEdit={(step) => { setGenerated(false); setCurrentStep(step) }} generated={generated} />,
+    <ReviewStep key="review" form={form} onEdit={(step) => setCurrentStep(step)} />,
   ]
 
-  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else setGenerated(true) }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div><div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit">Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit"><PlannerIcon name="spark" size={18} />Generate My Trip</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> Mock planning experience</span></footer></div>
+  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else { const trip = createTripFromPreferences(form, editingId, session?.userId); window.location.assign(`/itinerary/${trip.id}`) } }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div><div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit">Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit"><PlannerIcon name="spark" size={18} />Generate My Trip</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> Mock planning experience</span></footer></div>
 }
 
 export default TripPlanner

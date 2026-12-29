@@ -1,0 +1,205 @@
+import { useMemo, useState } from 'react'
+import { getSession, setPendingTripId, signOutMock } from './authStore.js'
+import {
+  deleteTrip,
+  duplicateTrip,
+  formatDate,
+  formatMoney,
+  getDayEstimate,
+  getDestinationImage,
+  getTripById,
+  getTrips,
+  makeActivityForTrip,
+  setTripSaved,
+  setTripStatus,
+  updateTrip,
+} from './tripStore.js'
+import './TravelPages.css'
+
+function Icon({ name, size = 18 }) {
+  const attrs = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
+  const paths = {
+    compass: <><circle cx="12" cy="12" r="9" /><path d="m15.8 8.2-2.2 5.4-5.4 2.2 2.2-5.4 5.4-2.2Z" /></>,
+    plus: <><path d="M12 5v14M5 12h14" /></>,
+    arrow: <><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></>,
+    pin: <><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></>,
+    calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
+    people: <><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M20 21v-2a4 4 0 0 0-3-3.87" /></>,
+    wallet: <><rect x="3" y="5" width="18" height="15" rx="2" /><path d="M3 9h18M16 15h.01" /></>,
+    spark: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z" /><path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" /></>,
+    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+    edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" /></>,
+    trash: <><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" /></>,
+    copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
+    chevron: <path d="m7 10 5 5 5-5" />,
+    left: <><path d="M19 12H5" /><path d="m11 18-6-6 6-6" /></>,
+    right: <><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></>,
+    close: <><path d="m6 6 12 12M18 6 6 18" /></>,
+    car: <><path d="m5 11 1.5-5h11L19 11M4 11h16l1 7H3l1-7ZM6 18v2m12-2v2" /><circle cx="7" cy="15" r="1" /><circle cx="17" cy="15" r="1" /></>,
+    walk: <><circle cx="13" cy="5" r="2" /><path d="m7 21 3-7 2-3 3 2 3 1m-8 0 3 2-1 5m2-8 2-4 2 2" /></>,
+    train: <><rect x="5" y="3" width="14" height="16" rx="3" /><path d="M5 11h14M8 19l-2 2m10-2 2 2M9 15h.01M15 15h.01" /></>,
+    up: <><path d="m7 14 5-5 5 5" /></>,
+    down: <><path d="m7 10 5 5 5-5" /></>,
+    map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Z" /><path d="M9 3v15m6-12v15" /></>,
+    search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></>,
+    filter: <><path d="M4 7h16M7 12h10m-7 5h4" /></>,
+    check: <path d="m5 12 4 4L19 6" />,
+  }
+  return <svg {...attrs}>{paths[name] || paths.spark}</svg>
+}
+
+function Brand() {
+  return <a className="workspace-brand" href="/" aria-label="TripWise AI home"><span className="workspace-brand-mark"><Icon name="compass" size={25} /><i /></span><span>tripwise<span>ai</span></span></a>
+}
+
+export function WorkspaceHeader({ active = '' }) {
+  const session = getSession()
+  return <header className="workspace-header"><div className="workspace-header-inner"><Brand />{session ? <><nav className="workspace-nav" aria-label="Workspace navigation"><a className={active === 'dashboard' ? 'active' : ''} href="/dashboard">Dashboard</a><a className={active === 'trips' ? 'active' : ''} href="/trips">My Trips</a></nav><span className="workspace-user-name">{session.name}</span></> : <nav className="workspace-nav workspace-guest-nav" aria-label="Guest navigation"><a href="/signin">Sign In</a></nav>}<a className="workspace-new-trip" href="/planner"><Icon name="plus" size={16} /> New trip</a>{session && <button className="workspace-sign-out" type="button" onClick={() => { signOutMock(); window.location.assign('/') }}>Sign Out</button>}</div></header>
+}
+
+function PageIntro({ eyebrow, title, description, action }) {
+  return <div className="workspace-page-intro"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p>{description}</p></div>{action}</div>
+}
+
+function StatusBadge({ status }) {
+  const label = status === 'completed' ? 'Completed' : status === 'upcoming' ? 'Upcoming' : 'Saved'
+  return <span className={`trip-status trip-status--${status}`}><i />{label}</span>
+}
+
+function TripImage({ trip, className = '' }) {
+  return <img className={className} src={getDestinationImage(trip.destinations)} alt={`${trip.destinations?.[0] || trip.name} travel scenery`} loading="lazy" />
+}
+
+function MiniTripCard({ trip, compact = false }) {
+  return <a className={`mini-trip-card${compact ? ' mini-trip-card--compact' : ''}`} href={`/itinerary/${trip.id}`}><span className="mini-trip-image"><TripImage trip={trip} /><span className="mini-trip-image-shade" /><span className="mini-trip-arrow"><Icon name="arrow" size={16} /></span></span><span className="mini-trip-content"><span className="mini-trip-destination">{trip.destinations?.join(' · ')}</span><strong>{trip.name}</strong><span className="mini-trip-date"><Icon name="calendar" size={13} />{formatDate(trip.startDate, { month: 'short', day: 'numeric' })} — {formatDate(trip.endDate, { month: 'short', day: 'numeric', year: 'numeric' })}</span><span className="mini-trip-meta"><StatusBadge status={trip.status} /><span>{formatMoney(trip.estimatedBudget, trip.currency)}</span></span></span></a>
+}
+
+function EmptyState({ title, description, actionLabel = 'Plan a trip', actionHref = '/planner', onAction, icon = 'compass' }) {
+  const action = onAction
+    ? <button className="workspace-button" type="button" onClick={onAction}>{actionLabel}<Icon name="plus" size={16} /></button>
+    : <a className="workspace-button" href={actionHref}>{actionLabel}<Icon name="arrow" size={16} /></a>
+  return <div className="workspace-empty"><span className="workspace-empty-icon"><Icon name={icon} size={25} /></span><h2>{title}</h2><p>{description}</p>{action}</div>
+}
+
+export function DashboardPage() {
+  const session = getSession()
+  const [trips] = useState(() => getTrips(session?.userId))
+  const savedTrips = trips.filter((trip) => trip.saved)
+  const statusCounts = {
+    saved: savedTrips.filter((trip) => trip.status === 'saved').length,
+    upcoming: savedTrips.filter((trip) => trip.status === 'upcoming').length,
+    completed: savedTrips.filter((trip) => trip.status === 'completed').length,
+  }
+  const upcoming = savedTrips.filter((trip) => trip.status === 'upcoming').sort((a, b) => a.startDate.localeCompare(b.startDate))
+  const recent = [...savedTrips].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 3)
+
+  return <><WorkspaceHeader active="dashboard" /><main className="workspace-main dashboard-main"><section className="dashboard-welcome"><div><p className="eyebrow">A LITTLE SPACE FOR YOUR NEXT SOMEWHERE</p><h1>Good to see you,<br /><em>{session?.name?.split(' ')[0] || 'traveller'}.</em></h1><p>Your next adventure is taking shape. Ready when you are.</p><a className="workspace-button" href="/planner"><Icon name="plus" size={16} /> Create a new trip</a></div><div className="dashboard-welcome-art"><img src="https://images.unsplash.com/photo-1470770841072-f978cf4d019e?auto=format&fit=crop&w=900&q=85" alt="A quiet alpine lake and mountain cabin at sunrise" /><span className="welcome-art-caption"><Icon name="pin" size={14} /> A GOOD PLACE TO BEGIN</span><span className="welcome-art-note">The world is<br /><em>still wonderfully wide.</em></span></div></section>
+    <section className="travel-stats" aria-label="Trips by status"><article><span className="stat-icon"><Icon name="compass" size={18} /></span><div><strong>{statusCounts.saved}</strong><span>Saved</span></div></article><article><span className="stat-icon stat-icon--orange"><Icon name="calendar" size={18} /></span><div><strong>{statusCounts.upcoming}</strong><span>Upcoming</span></div></article><article><span className="stat-icon stat-icon--blue"><Icon name="check" size={18} /></span><div><strong>{statusCounts.completed}</strong><span>Completed</span></div></article><a className="stat-see-all" href="/trips">See all trips <Icon name="arrow" size={16} /></a></section>
+    <section className="dashboard-section"><div className="workspace-section-heading"><div><p className="eyebrow">WHAT’S ON THE HORIZON</p><h2>Coming up <em>next.</em></h2></div><a href="/trips?status=upcoming">All upcoming <Icon name="arrow" size={15} /></a></div>{upcoming.length ? <div className="dashboard-trip-grid">{upcoming.slice(0, 2).map((trip) => <MiniTripCard trip={trip} key={trip.id} />)}<a className="dashboard-inspire-card" href="/planner"><span>✳</span><strong>Something new<br />is calling.</strong><small>Make another plan</small><Icon name="arrow" size={18} /></a></div> : <EmptyState title="Your next trip is waiting" description="Start with a place you’ve been dreaming about, and build a plan around it." />}</section>
+    <section className="dashboard-section recent-section"><div className="workspace-section-heading"><div><p className="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2>Recently <em>on your mind.</em></h2></div><a href="/trips">View all trips <Icon name="arrow" size={15} /></a></div>{recent.length ? <div className="recent-trip-list">{recent.map((trip) => <MiniTripCard compact trip={trip} key={trip.id} />)}</div> : <EmptyState title="No trips just yet" description="Your saved plans will show up here when you start planning." />}</section>
+    <section className="dashboard-save-note"><span><Icon name="spark" size={17} /></span><p><strong>Your plans stay yours.</strong> Trips are saved in this browser only. Mock suggestions and costs aren’t verified live.</p><a href="/trips">Manage My Trips <Icon name="arrow" size={15} /></a></section>
+  </main></>
+}
+
+function TripCard({ trip, onDelete, onDuplicate, onStatus }) {
+  const statusAction = trip.status === 'saved' ? { label: 'Confirm Trip', next: 'upcoming' } : trip.status === 'upcoming' ? { label: 'Mark as Completed', next: 'completed' } : null
+  return <article className="managed-trip-card"><a className="managed-trip-image" href={`/itinerary/${trip.id}`}><TripImage trip={trip} /><span className="managed-trip-image-shade" /><StatusBadge status={trip.status} /><span className="managed-trip-open"><Icon name="arrow" size={17} /></span></a><div className="managed-trip-body"><span className="managed-trip-destinations"><Icon name="pin" size={13} />{trip.destinations?.join(' · ')}</span><h2><a href={`/itinerary/${trip.id}`}>{trip.name}</a></h2><div className="managed-trip-facts"><span><Icon name="calendar" size={14} />{formatDate(trip.startDate)} — {formatDate(trip.endDate, { month: 'short', day: 'numeric', year: 'numeric' })}</span><span><Icon name="wallet" size={14} />{formatMoney(trip.estimatedBudget, trip.currency)}</span></div><div className="managed-trip-actions"><a href={`/itinerary/${trip.id}`}>View Itinerary <Icon name="arrow" size={14} /></a><div className="managed-trip-secondary-actions"><a href={`/planner?edit=${trip.id}`} aria-label={`Edit ${trip.name}`} title="Edit trip"><Icon name="edit" size={15} /></a>{statusAction && <button type="button" className="trip-status-action" onClick={() => onStatus(trip, statusAction.next)}>{statusAction.label}</button>}<button type="button" onClick={() => onDuplicate(trip)} aria-label={`Duplicate ${trip.name}`} title="Duplicate trip"><Icon name="copy" size={15} /></button><button type="button" className="delete-trip-action" onClick={() => onDelete(trip)} aria-label={`Delete ${trip.name}`} title="Delete trip"><Icon name="trash" size={15} /></button></div></div></div></article>
+}
+
+function StatusConfirmDialog({ trip, nextStatus, onCancel, onConfirm }) {
+  const isComplete = nextStatus === 'completed'
+  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}><section className="confirm-dialog status-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="status-confirm-title"><button className="dialog-close" type="button" onClick={onCancel} aria-label="Close status confirmation"><Icon name="close" size={18} /></button><span className="dialog-icon"><Icon name={isComplete ? 'check' : 'compass'} size={20} /></span><p className="eyebrow">{isComplete ? 'KEEP THE MEMORY' : 'MAKE IT OFFICIAL'}</p><h2 id="status-confirm-title">{isComplete ? 'Mark this trip as completed?' : 'Confirm this trip?'}</h2><p><strong>{trip.name}</strong> will move from {isComplete ? 'Upcoming' : 'Saved'} to {isComplete ? 'Completed' : 'Upcoming'}. You can still view and edit it afterward.</p><div className="dialog-actions"><button type="button" onClick={onCancel}>Not yet</button><button type="button" onClick={onConfirm}>{isComplete ? 'Mark as Completed' : 'Confirm Trip'}</button></div></section></div>
+}
+
+function ConfirmDialog({ trip, onCancel, onConfirm }) {
+  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}><section className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-description"><span className="dialog-icon"><Icon name="trash" size={20} /></span><button className="dialog-close" type="button" onClick={onCancel} aria-label="Close delete confirmation"><Icon name="close" size={18} /></button><p className="eyebrow">A QUICK CHECK</p><h2 id="delete-title">Delete this trip?</h2><p id="delete-description"><strong>{trip.name}</strong> will be removed from trips saved in this browser. You can’t undo this.</p><div className="dialog-actions"><button type="button" onClick={onCancel}>Keep trip</button><button type="button" onClick={onConfirm}>Delete trip</button></div></section></div>
+}
+
+export function MyTripsPage() {
+  const queryStatus = new URLSearchParams(window.location.search).get('status') || 'all'
+  const session = getSession()
+  const [trips, setTrips] = useState(() => getTrips(session?.userId))
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState(queryStatus)
+  const [sortBy, setSortBy] = useState('recent')
+  const [deleteCandidate, setDeleteCandidate] = useState(null)
+  const [statusCandidate, setStatusCandidate] = useState(null)
+  const [notice, setNotice] = useState('')
+  const filteredTrips = useMemo(() => {
+    const normalized = search.trim().toLowerCase()
+    const list = trips.filter((trip) => {
+      const matchesSearch = !normalized || `${trip.name} ${trip.destinations.join(' ')}`.toLowerCase().includes(normalized)
+      const matchesStatus = status === 'all' || trip.status === status
+      return matchesSearch && matchesStatus
+    })
+    return list.sort((a, b) => sortBy === 'date' ? a.startDate.localeCompare(b.startDate) : b.updatedAt.localeCompare(a.updatedAt))
+  }, [trips, search, status, sortBy])
+  const remove = () => { deleteTrip(deleteCandidate.id, session?.userId); setTrips(getTrips(session?.userId)); setDeleteCandidate(null); setNotice('Trip deleted from this browser account.') }
+  const duplicate = (trip) => { const copy = duplicateTrip(trip.id, session?.userId); setTrips(getTrips(session?.userId)); setNotice(`${copy.name} added to your trips.`) }
+  const changeStatus = () => { const updated = setTripStatus(statusCandidate.trip.id, statusCandidate.nextStatus, session?.userId); if (updated) { setTrips(getTrips(session?.userId)); setNotice(`${updated.name} is now ${updated.status}.`) } setStatusCandidate(null) }
+
+  return <><WorkspaceHeader active="trips" /><main className="workspace-main trips-main"><PageIntro eyebrow="EVERY IDEA, ALL IN ONE PLACE" title={<>My <em>Trips.</em></>} description="Keep your plans close, make a copy to try a new route, or jump back into the details." action={<a className="workspace-button" href="/planner"><Icon name="plus" size={16} /> New trip</a>} /><section className="trip-management-toolbar" aria-label="Find and filter trips"><label className="trip-search"><Icon name="search" size={18} /><span className="sr-only">Search trips</span><input type="search" placeholder="Search destinations or trip names" value={search} onChange={(event) => setSearch(event.target.value)} /></label><label className="trip-filter"><Icon name="filter" size={16} /><span className="sr-only">Filter by status</span><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">All Trips</option><option value="saved">Saved</option><option value="upcoming">Upcoming</option><option value="completed">Completed</option></select><Icon name="chevron" size={15} /></label><label className="trip-sort"><span>Sort</span><select value={sortBy} onChange={(event) => setSortBy(event.target.value)}><option value="recent">Recently updated</option><option value="date">Travel date</option></select><Icon name="chevron" size={15} /></label></section>{notice && <p className="trip-action-notice" role="status"><Icon name="check" size={15} />{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss message"><Icon name="close" size={14} /></button></p>}<div className="trips-count"><span>{filteredTrips.length} {filteredTrips.length === 1 ? 'trip' : 'trips'}</span><span>{status === 'all' ? 'Across every stage of your journey' : `${status[0].toUpperCase()}${status.slice(1)} trips`}</span></div>{filteredTrips.length ? <div className="managed-trip-grid">{filteredTrips.map((trip) => <TripCard key={trip.id} trip={trip} onDelete={setDeleteCandidate} onDuplicate={duplicate} onStatus={(selectedTrip, nextStatus) => setStatusCandidate({ trip: selectedTrip, nextStatus })} />)}</div> : <EmptyState title={search || status !== 'all' ? 'No trips match that search' : 'Your trip list starts here'} description={search || status !== 'all' ? 'Try another destination, name, or status filter.' : 'Save a trip plan to keep it handy here.'} actionLabel={search || status !== 'all' ? 'Clear filters' : 'Plan your first trip'} actionHref={search || status !== 'all' ? '/trips' : '/planner'} />}</main>{deleteCandidate && <ConfirmDialog trip={deleteCandidate} onCancel={() => setDeleteCandidate(null)} onConfirm={remove} />}{statusCandidate && <StatusConfirmDialog trip={statusCandidate.trip} nextStatus={statusCandidate.nextStatus} onCancel={() => setStatusCandidate(null)} onConfirm={changeStatus} />}</>
+}
+
+function MapPlaceholder({ day }) {
+  const places = day.activities.map((activity) => activity.location)
+  return <section className="route-map-card"><div className="route-map-heading"><div><span className="eyebrow">A SENSE OF THE ROUTE</span><h2>Places in the <em>mix.</em></h2></div><span className="map-placeholder-tag"><Icon name="map" size={14} /> Illustrative · Not to scale</span></div><div className="route-map-canvas"><div className="map-contour map-contour--one" /><div className="map-contour map-contour--two" /><div className="map-route-line" /><span className="map-pin map-pin--one"><i>1</i></span><span className="map-pin map-pin--two"><i>2</i></span><span className="map-pin map-pin--three"><i>3</i></span><span className="map-area-label map-area-label--one">OLD QUARTER</span><span className="map-area-label map-area-label--two">RIVERSIDE</span><span className="map-compass">N <Icon name="compass" size={15} /></span><div className="map-place-list">{places.map((place, index) => <span key={`${place}-${index}`}><i>{index + 1}</i>{place}</span>)}</div></div><p className="map-disclaimer">A visual grouping of your sample stops. This isn’t a live map or navigation route.</p></section>
+}
+
+function ActivityDialog({ activity, onClose, onSave, currency }) {
+  const [draft, setDraft] = useState(() => activity ? { ...activity } : { title: '', description: '', location: '', category: 'Culture', durationMinutes: 90, estimatedCost: 0 })
+  const update = (key, value) => setDraft((previous) => ({ ...previous, [key]: value }))
+  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="activity-dialog" onSubmit={(event) => { event.preventDefault(); onSave(draft) }}><button className="dialog-close" type="button" onClick={onClose} aria-label="Close activity editor"><Icon name="close" size={18} /></button><p className="eyebrow">MAKE THIS MOMENT YOURS</p><h2>{activity ? 'Edit activity' : 'Add an activity'}</h2><label>Activity name<input required value={draft.title} onChange={(event) => update('title', event.target.value)} /></label><label>What’s the idea?<textarea rows="3" value={draft.description} onChange={(event) => update('description', event.target.value)} /></label><label>Area or neighbourhood<input value={draft.location} onChange={(event) => update('location', event.target.value)} /></label><div className="activity-dialog-fields"><label>Category<select value={draft.category} onChange={(event) => update('category', event.target.value)}>{['Culture', 'Food', 'Nature', 'Shopping', 'Adventure', 'History', 'Relaxation', 'Explore'].map((item) => <option key={item}>{item}</option>)}</select></label><label>Duration (minutes)<input type="number" min="15" max="720" step="15" value={draft.durationMinutes} onChange={(event) => update('durationMinutes', Number(event.target.value))} /></label><label>Estimated group cost ({currency})<input type="number" min="0" step="1" value={draft.estimatedCost} onChange={(event) => update('estimatedCost', Number(event.target.value))} /></label></div><div className="dialog-actions"><button type="button" onClick={onClose}>Cancel</button><button type="submit">Save activity</button></div></form></div>
+}
+
+function SaveAuthPrompt({ tripId, onClose }) {
+  const pending = encodeURIComponent(tripId)
+  const next = encodeURIComponent('/dashboard')
+  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="save-auth-dialog" role="dialog" aria-modal="true" aria-labelledby="save-auth-title"><button className="dialog-close" type="button" onClick={onClose} aria-label="Close save trip options"><Icon name="close" size={18} /></button><span className="save-auth-icon"><Icon name="spark" size={22} /></span><p className="eyebrow">KEEP THIS JOURNEY CLOSE</p><h2 id="save-auth-title">Your trip is ready to save.</h2><p>Your itinerary is safe in this browser. Sign in or make a free mock account and we’ll save this exact trip to your travel space.</p><div className="save-auth-actions"><a href={`/signup?pending=${pending}&next=${next}`}>Create an account <Icon name="arrow" size={15} /></a><a href={`/signin?pending=${pending}&next=${next}`}>Sign In instead</a></div><button className="save-auth-keep-planning" type="button" onClick={onClose}>Keep planning as a guest</button><small>No account is needed to view or edit this itinerary.</small></section></div>
+}
+
+function ItineraryEmpty({ missingId }) {
+  return <><WorkspaceHeader /><main className="workspace-main"><EmptyState title={missingId ? 'We couldn’t find that trip' : 'Your itinerary is waiting'} description={missingId ? 'It may have been removed from this browser. You can start a fresh plan any time.' : 'Generate a mock trip plan to see your days take shape.'} actionLabel="Plan a trip" /></main></>
+}
+
+export function ItineraryResultsPage({ tripId }) {
+  const session = getSession()
+  const [trip, setTrip] = useState(() => getTripById(tripId, session?.userId))
+  const [activeDay, setActiveDay] = useState(0)
+  const [dialog, setDialog] = useState(null)
+  const [deleteActivityId, setDeleteActivityId] = useState(null)
+  const [notice, setNotice] = useState('')
+  const [savePromptOpen, setSavePromptOpen] = useState(false)
+  const [statusCandidate, setStatusCandidate] = useState(null)
+  if (!trip) return <ItineraryEmpty missingId={tripId} />
+  const day = trip.days[Math.min(activeDay, trip.days.length - 1)]
+  const saveChanges = (updatedTrip, message) => { const stored = updateTrip(trip.id, updatedTrip, session?.userId); if (stored) setTrip(stored); setNotice(message) }
+  const saveTrip = () => {
+    if (trip.saved) return
+    if (!session) {
+      if (!setPendingTripId(trip.id)) { setNotice('This browser could not hold the save request. Your guest itinerary is still here; try again after checking browser storage.'); return }
+      setSavePromptOpen(true)
+      return
+    }
+    const saved = setTripSaved(trip.id, true, session.userId)
+    if (saved) { setTrip(saved); setNotice('Trip saved to My Trips and your Dashboard.') }
+  }
+  const changeStatus = () => {
+    const updated = setTripStatus(trip.id, statusCandidate, session?.userId)
+    if (updated) { setTrip(updated); setNotice(`Trip status changed to ${updated.status}.`) }
+    setStatusCandidate(null)
+  }
+  const regenerate = () => { const regenerationCount = (trip.regenerationCount || 0) + 1; const newTrip = { ...trip, regenerationCount, days: makeActivityPlan(trip, regenerationCount), updatedAt: new Date().toISOString() }; updateTrip(trip.id, newTrip, session?.userId); setTrip(newTrip); setNotice('A fresh mock itinerary has been created from your preferences.') }
+  const addActivity = (activity) => { const activities = [...day.activities, { ...activity, id: `activity-${Date.now()}`, provenance: 'mock' }]; saveChanges({ days: trip.days.map((item, index) => index === activeDay ? { ...item, activities } : item) }, 'Activity added to this day.'); setDialog(null) }
+  const editActivity = (activity) => { saveChanges({ days: trip.days.map((item, dayIndex) => dayIndex === activeDay ? { ...item, activities: item.activities.map((entry) => entry.id === activity.id ? { ...entry, ...activity } : entry) } : item) }, 'Activity updated.'); setDialog(null) }
+  const removeActivity = () => { const activities = day.activities.filter((item) => item.id !== deleteActivityId); saveChanges({ days: trip.days.map((item, index) => index === activeDay ? { ...item, activities } : item) }, 'Activity removed from this day.'); setDeleteActivityId(null) }
+  const moveActivity = (index, direction) => { const activities = [...day.activities]; const target = index + direction; if (target < 0 || target >= activities.length) return; [activities[index], activities[target]] = [activities[target], activities[index]]; saveChanges({ days: trip.days.map((item, dayIndex) => dayIndex === activeDay ? { ...item, activities } : item) }, 'Activity order updated.') }
+
+  return <><WorkspaceHeader /><main className="workspace-main itinerary-main"><div className="itinerary-breadcrumb">{session && <><a href="/dashboard">Dashboard</a><span>/</span><a href="/trips">My Trips</a><span>/</span></>}<span>{trip.name}</span></div><section className="itinerary-hero"><TripImage trip={trip} className="itinerary-hero-image" /><div className="itinerary-hero-shade" /><div className="itinerary-hero-content"><span className="itinerary-overline"><Icon name="pin" size={14} /> YOUR TRIP AT A GLANCE <span className="itinerary-mock-pill">MOCK PLAN</span>{trip.saved && <StatusBadge status={trip.status} />}</span><h1>{trip.name}</h1><p>{trip.destinations.join('  ·  ')}</p><div className="itinerary-overview-facts"><span><Icon name="calendar" size={16} />{formatDate(trip.startDate)} — {formatDate(trip.endDate)}</span><span><Icon name="people" size={16} />{trip.adults + trip.children} travellers</span><span><Icon name="wallet" size={16} />{trip.budget[0].toUpperCase() + trip.budget.slice(1)} · {formatMoney(trip.estimatedBudget, trip.currency)} total estimate</span></div><div className="itinerary-hero-actions"><button className="workspace-button workspace-button--light" type="button" onClick={saveTrip}><Icon name={trip.saved ? 'check' : 'plus'} size={16} />{trip.saved ? 'Saved to My Trips' : 'Save My Trip'}</button>{session && trip.saved && trip.status === 'saved' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('upcoming')}>Confirm Trip</button>}{session && trip.saved && trip.status === 'upcoming' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('completed')}>Mark as Completed</button>}<button className="itinerary-regenerate" type="button" onClick={regenerate}><Icon name="spark" size={16} /> Regenerate itinerary</button></div></div></section>{notice && <p className="itinerary-notice" role="status"><Icon name="check" size={15} />{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss message"><Icon name="close" size={14} /></button></p>}<div className="mock-disclosure itinerary-disclosure"><span className="disclosure-dot" /> Suggested activities and costs are simulated for planning. Details aren’t verified live.</div>
+    <section className="itinerary-day-navigation"><div><p className="eyebrow">YOUR DAYS, YOUR WAY</p><h2>A plan with <em>room to roam.</em></h2></div><div className="day-tabs" role="tablist" aria-label="Choose itinerary day">{trip.days.map((item, index) => <button key={item.dayNumber} type="button" role="tab" aria-selected={activeDay === index} className={activeDay === index ? 'active' : ''} onClick={() => setActiveDay(index)}><strong>Day {item.dayNumber}</strong><small>{formatDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' })}</small></button>)}</div></section>
+    <div className="itinerary-content-grid"><section className="day-plan-panel" role="tabpanel"><div className="day-plan-heading"><div><span className="eyebrow">DAY {day.dayNumber} · {formatDate(day.date, { weekday: 'long', month: 'long', day: 'numeric' })}</span><h2>{day.destination.split(',')[0]} <em>at your pace.</em></h2></div><button type="button" className="add-activity-button" onClick={() => setDialog({ mode: 'add' })}><Icon name="plus" size={15} /> Add activity</button></div><div className="activity-list">{day.activities.length ? day.activities.map((activity, index) => <article className="itinerary-activity-card" key={activity.id}><div className="activity-order-controls"><button type="button" disabled={index === 0} onClick={() => moveActivity(index, -1)} aria-label={`Move ${activity.title} earlier`}><Icon name="up" size={15} /></button><span>{String(index + 1).padStart(2, '0')}</span><button type="button" disabled={index === day.activities.length - 1} onClick={() => moveActivity(index, 1)} aria-label={`Move ${activity.title} later`}><Icon name="down" size={15} /></button></div><div className="activity-picture"><img src={activity.image} alt="" loading="lazy" /><span>{activity.category}</span></div><div className="activity-details"><div className="activity-title-row"><h3>{activity.title}</h3><div className="activity-edit-actions"><button type="button" onClick={() => setDialog({ mode: 'edit', activity })} aria-label={`Edit ${activity.title}`} title="Edit"><Icon name="edit" size={15} /></button><button type="button" onClick={() => setDeleteActivityId(activity.id)} aria-label={`Delete ${activity.title}`} title="Delete"><Icon name="trash" size={15} /></button></div></div><p>{activity.description}</p><span className="activity-location"><Icon name="pin" size={13} />{activity.location}</span><div className="activity-facts"><span><Icon name="clock" size={14} />About {activity.durationMinutes} min</span><span><Icon name="wallet" size={14} />~{formatMoney(activity.estimatedCost, trip.currency)}</span></div>{activity.transportAfter && <div className="activity-transport"><Icon name={activity.transportAfter.mode === 'Walk' ? 'walk' : activity.transportAfter.mode === 'Local transit' ? 'train' : 'car'} size={15} /><span>Next stop: {activity.transportAfter.mode} · {activity.transportAfter.duration}</span><strong>~{formatMoney(activity.transportAfter.estimatedCost, trip.currency)}</strong></div>}</div></article>) : <EmptyState title="A little space in the day" description="Add an activity idea whenever something catches your eye." actionLabel="Add an activity" onAction={() => setDialog({ mode: 'add' })} icon="spark" />}</div></section><aside className="itinerary-side-column"><MapPlaceholder day={day} /><section className="day-budget-card"><div><span className="eyebrow">A LOOSE SPENDING GUIDE</span><h2>Today’s <em>estimate.</em></h2></div><strong>{formatMoney(getDayEstimate(day), trip.currency)}</strong><div className="budget-meter"><span style={{ width: `${Math.min(100, trip.budgetPerPersonDay ? (getDayEstimate(day) / (trip.budgetPerPersonDay * (trip.adults + trip.children))) * 100 : 0)}%` }} /></div><p>Activity and local transport ideas for {trip.adults + trip.children} travellers. Sample only, not a quote.</p><div className="budget-total-line"><span>Whole trip planning range</span><strong>{formatMoney(trip.estimatedBudget, trip.currency)}</strong></div></section><section className="itinerary-side-note"><Icon name="spark" size={17} /><p><strong>Leave a little breathing room.</strong> This plan is a starting point. Opening hours, travel times, and costs can change.</p></section></aside></div><div className="itinerary-bottom-actions"><a href={`/planner?edit=${trip.id}`}><Icon name="edit" size={15} /> Edit trip preferences</a>{session && <a href="/trips">See all My Trips <Icon name="arrow" size={15} /></a>}</div></main>{dialog && <ActivityDialog activity={dialog.activity} currency={trip.currency} onClose={() => setDialog(null)} onSave={dialog.mode === 'add' ? addActivity : editActivity} />}{deleteActivityId && <div className="dialog-backdrop"><section className="confirm-dialog" role="alertdialog" aria-modal="true"><span className="dialog-icon"><Icon name="trash" size={20} /></span><p className="eyebrow">A QUICK CHECK</p><h2>Remove this activity?</h2><p>This sample activity will be removed from Day {day.dayNumber}.</p><div className="dialog-actions"><button type="button" onClick={() => setDeleteActivityId(null)}>Keep it</button><button type="button" onClick={removeActivity}>Remove activity</button></div></section></div>}{savePromptOpen && <SaveAuthPrompt tripId={trip.id} onClose={() => setSavePromptOpen(false)} />}{statusCandidate && <StatusConfirmDialog trip={trip} nextStatus={statusCandidate} onCancel={() => setStatusCandidate(null)} onConfirm={changeStatus} />}</>
+}
+
+function makeActivityPlan(trip, variation) {
+  return trip.days.map((day, dayIndex) => ({ ...day, activities: day.activities.map((activity, index) => ({ ...makeActivityForTrip(trip, dayIndex, index, variation), id: activity.id })) }))
+}
