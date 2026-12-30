@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { getSession } from './authStore.js'
 import { createTripFromPreferences, getTripById } from './tripStore.js'
+import { updateUserTrip } from './tripApi.js'
 import './TripPlanner.css'
 
 function toISODate(date) {
@@ -227,6 +228,17 @@ function TripPlanner() {
   }
   const goNext = () => { if (validate()) setCurrentStep((step) => Math.min(steps.length - 1, step + 1)) }
   const goBack = () => { setErrors({}); setCurrentStep((step) => Math.max(0, step - 1)) }
+  const submitTrip = async () => {
+    const trip = createTripFromPreferences(form, editingId, session?.userId)
+    if (editingId && session) {
+      try {
+        const updated = await updateUserTrip(session.userId, trip)
+        window.location.assign(`/itinerary/${updated.id}`)
+      } catch (error) { setErrors({ submit: error.message }) }
+      return
+    }
+    window.location.assign(`/itinerary/${trip.id}`)
+  }
 
   const stepContent = [
     <DestinationStep key="destination" destinations={form.destinations} setDestinations={(destinations) => update('destinations', destinations)} error={errors.destinations} />,
@@ -238,7 +250,7 @@ function TripPlanner() {
     <ReviewStep key="review" form={form} onEdit={(step) => setCurrentStep(step)} />,
   ]
 
-  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else { const trip = createTripFromPreferences(form, editingId, session?.userId); window.location.assign(`/itinerary/${trip.id}`) } }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div><div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit">Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit"><PlannerIcon name="spark" size={18} />Generate My Trip</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> Mock planning experience</span></footer></div>
+  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else submitTrip() }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div>{errors.submit && <p className="field-error" role="alert">{errors.submit}</p>}<div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit">Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit"><PlannerIcon name="spark" size={18} />Generate My Trip</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> Mock planning experience</span></footer></div>
 }
 
 export default TripPlanner

@@ -3,7 +3,8 @@ import './App.css'
 import TripPlanner from './TripPlanner.jsx'
 import { DashboardPage, ItineraryResultsPage, MyTripsPage } from './TravelPages.jsx'
 import AuthPage from './AuthPages.jsx'
-import { getSession, signOutMock } from './authStore.js'
+import { getSession, signOut } from './authStore.js'
+import { onAuthExpired } from './apiClient.js'
 
 const destinations = [
   { name: 'Japan', place: 'East Asia', description: 'Quiet temples, neon nights, and a world of little discoveries.', image: 'https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=1000&q=85', alt: 'Traditional Japanese street with a pagoda in the distance', days: '10–14 days', icon: '✳' },
@@ -55,7 +56,7 @@ function Navigation() {
   const session = getSession()
   const closeMenu = () => setMenuOpen(false)
   const links = [...(session ? [['Dashboard', '/dashboard'], ['My Trips', '/trips']] : []), ['Explore', '#destinations'], ['How it works', '#how-it-works'], ['Features', '#features']]
-  return <header className="site-header" id="top"><div className="nav-shell"><Brand /><button className="menu-toggle" type="button" aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} aria-controls="primary-navigation" onClick={() => setMenuOpen((open) => !open)}><Icon name={menuOpen ? 'close' : 'menu'} size={23} /></button><nav className={`nav-content${menuOpen ? ' nav-content--open' : ''}`} id="primary-navigation" aria-label="Main navigation"><div className="nav-links">{links.map(([label, href]) => <a key={label} href={href} onClick={closeMenu}>{label}</a>)}</div><div className="nav-actions">{session ? <button className="sign-in-link nav-sign-out" type="button" onClick={() => { signOutMock(); closeMenu(); window.location.assign('/') }}>Sign Out</button> : <a className="sign-in-link" href="/signin" onClick={closeMenu}>Sign In</a>}<ButtonLink href="/planner" className="nav-cta">Get Started <Icon name="arrow" size={16} /></ButtonLink></div></nav></div></header>
+  return <header className="site-header" id="top"><div className="nav-shell"><Brand /><button className="menu-toggle" type="button" aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} aria-controls="primary-navigation" onClick={() => setMenuOpen((open) => !open)}><Icon name={menuOpen ? 'close' : 'menu'} size={23} /></button><nav className={`nav-content${menuOpen ? ' nav-content--open' : ''}`} id="primary-navigation" aria-label="Main navigation"><div className="nav-links">{links.map(([label, href]) => <a key={label} href={href} onClick={closeMenu}>{label}</a>)}</div><div className="nav-actions">{session ? <button className="sign-in-link nav-sign-out" type="button" onClick={async () => { await signOut(); closeMenu(); window.location.assign('/') }}>Sign Out</button> : <a className="sign-in-link" href="/signin" onClick={closeMenu}>Sign In</a>}<ButtonLink href="/planner" className="nav-cta">Get Started <Icon name="arrow" size={16} /></ButtonLink></div></nav></div></header>
 }
 
 function TripPreview() {
@@ -106,7 +107,14 @@ function App() {
 
 function ProtectedPage({ session, children }) {
   useEffect(() => {
-    if (!session) window.location.replace(`/signin?next=${encodeURIComponent(window.location.pathname)}`)
+    if (!session) {
+      window.location.replace(`/signin?next=${encodeURIComponent(window.location.pathname)}`)
+      return undefined
+    }
+    return onAuthExpired(() => {
+      const currentPath = `${window.location.pathname}${window.location.search}`
+      window.location.replace(`/signin?reason=expired&next=${encodeURIComponent(currentPath)}`)
+    })
   }, [session])
   return session ? children : <main className="protected-redirect" role="status">Taking you to your sign in…</main>
 }

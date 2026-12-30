@@ -1,82 +1,119 @@
-const USERS_KEY = 'tripwise.mockUsers.v1'
-const SESSION_KEY = 'tripwise.mockSession.v1'
+import {
+  apiRequest,
+  clearAccessToken,
+  getAccessToken,
+  hasValidAccessToken,
+  onAuthExpired,
+  setAccessToken,
+} from './apiClient.js'
+
+const SESSION_KEY = 'tripwise.authSession.v1'
 const PENDING_TRIP_KEY = 'tripwise.pendingSaveTrip.v1'
 
-const demoAccount = {
-  id: 'traveller@tripwise.ai',
-  name: 'TripWise Traveller',
-  email: 'traveller@tripwise.ai',
-  password: 'wander123',
-  createdAt: '2026-01-01T00:00:00.000Z',
-}
-
-function readUsers() {
-  try {
-    const stored = localStorage.getItem(USERS_KEY)
-    if (stored !== null) return JSON.parse(stored)
-    const initial = [demoAccount]
-    localStorage.setItem(USERS_KEY, JSON.stringify(initial))
-    return initial
-  } catch {
-    return [demoAccount]
-  }
+try {
+  localStorage.removeItem('tripwise.mockUsers.v1')
+  localStorage.removeItem('tripwise.mockSession.v1')
+} catch {
+  // Ignore unavailable browser storage; real authentication never reads mock data.
 }
 
 function makeSession(user) {
-  return { userId: user.id, name: user.name, email: user.email, signedInAt: new Date().toISOString() }
+  return {
+    userId: String(user.id),
+    name: user.name,
+    email: user.email,
+    signedInAt: new Date().toISOString(),
+  }
 }
 
 function persistSession(session) {
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify(session))
+    return true
   } catch {
     return false
   }
-  return true
 }
 
-export function getSession() {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY)
-    return raw ? JSON.parse(raw) : null
-  } catch {
-    return null
-  }
-}
-
-export function signInMock(email, password) {
-  const normalizedEmail = email.trim().toLowerCase()
-  const user = readUsers().find((item) => item.email.toLowerCase() === normalizedEmail && item.password === password)
-  if (!user) return { ok: false, error: 'We couldn’t match that email and password. Try again or create a mock account.' }
-  const session = makeSession(user)
-  if (!persistSession(session)) return { ok: false, error: 'This browser could not save a mock session. Check local storage and try again.' }
-  return { ok: true, session }
-}
-
-export function signUpMock({ name, email, password }) {
-  const normalizedEmail = email.trim().toLowerCase()
-  const users = readUsers()
-  if (users.some((user) => user.email.toLowerCase() === normalizedEmail)) {
-    return { ok: false, error: 'An account with that email already exists. Sign in instead.' }
-  }
-  const user = { id: normalizedEmail, name: name.trim(), email: normalizedEmail, password, createdAt: new Date().toISOString() }
-  try {
-    localStorage.setItem(USERS_KEY, JSON.stringify([...users, user]))
-  } catch {
-    return { ok: false, error: 'This browser could not save a mock account. Check local storage and try again.' }
-  }
-  const session = makeSession(user)
-  if (!persistSession(session)) return { ok: false, error: 'Your mock account was created, but this browser could not save the session.' }
-  return { ok: true, session }
-}
-
-export function signOutMock() {
+function clearPersistedSession() {
+  clearAccessToken()
   try {
     localStorage.removeItem(SESSION_KEY)
   } catch {
     return false
   }
   return true
+}
+
+onAuthExpired(clearPersistedSession)
+
+export function getSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY)
+    if (!raw) {
+      clearAccessToken()
+      return null
+    }
+    if (!hasValidAccessToken()) {
+      clearPersistedSession()
+      return null
+    }
+    return JSON.parse(raw)
+  } catch {
+    clearPersistedSession()
+    return null
+  }
+}
+
+function saveAuthenticatedUser(data) {
+  if (!data?.user?.id || !data.user.name || !data.user.email || !data.accessToken) {
+    throw new Error('The authentication response was incomplete. Please try again.')
+  }
+  if (!setAccessToken(data.accessToken)) {
+    clearPersistedSession()
+    throw new Error('Browser session storage is unavailable, so your sign-in could not be kept after a page refresh.')
+  }
+  const session = makeSession(data.user)
+  if (!persistSession(session)) {
+    clearPersistedSession()
+    throw new Error('This browser could not save your sign-in session. Check browser storage and try again.')
+  }
+  return session
+}
+
+export async function signIn(email, password) {
+  const response = await apiRequest('auth/login', {
+    method: 'POST',
+    auth: false,
+    body: { email: email.trim(), password },
+  })
+  return saveAuthenticatedUser(response?.data)
+}
+
+export async function signUp({ name, email, password }) {
+  await apiRequest('auth/register', {
+    method: 'POST',
+    auth: false,
+    body: { name: name.trim(), email: email.trim(), password },
+  })
+  try {
+    return await signIn(email, password)
+  } catch (error) {
+    throw new Error(`Your account was created, but sign-in could not finish. ${error.message}`, { cause: error })
+  }
+}
+
+export async function signOut() {
+  const hasToken = Boolean(getAccessToken())
+  let logoutError = null
+  try {
+    if (hasToken) await apiRequest('auth/logout', { method: 'POST' })
+  } catch (error) {
+    logoutError = error
+  } finally {
+    clearPersistedSession()
+  }
+  return logoutError ? { ok: false, error: logoutError.message } : { ok: true }
 }
 
 export function setPendingTripId(tripId) {
@@ -99,10 +136,10 @@ export function getPendingTripId() {
 export function clearPendingTripId() {
   try {
     localStorage.removeItem(PENDING_TRIP_KEY)
+    return true
   } catch {
     return false
   }
-  return true
 }
 
 export function getSafeNextPath(value, fallback = '/dashboard') {

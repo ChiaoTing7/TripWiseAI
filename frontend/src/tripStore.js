@@ -141,7 +141,7 @@ export function createTripFromPreferences(preferences, existingId, userId = null
   return trip
 }
 
-const VALID_TRIP_STATUSES = new Set(['saved', 'upcoming', 'completed'])
+const VALID_TRIP_STATUSES = new Set(['saved', 'confirmed'])
 
 function normalizeTrip(trip) {
   const hasValidStatus = VALID_TRIP_STATUSES.has(trip.status)
