@@ -59,9 +59,10 @@ function unwrapTrip(response) {
 
 export async function listUserTrips(userId) {
   const response = await apiRequest('trips')
-  const localTrips = getTrips(userId)
-  const trips = (response?.data?.trips || []).map((remote) => fromApiTrip(remote, localTrips.find((trip) => String(trip.id) === String(remote.id))))
-  saveTrips(trips, userId)
+  const cachedTrips = getTrips(userId)
+  const unsavedTrips = cachedTrips.filter((trip) => !trip.saved)
+  const trips = (response?.data?.trips || []).map((remote) => fromApiTrip(remote, cachedTrips.find((trip) => String(trip.id) === String(remote.id))))
+  saveTrips([...unsavedTrips, ...trips], userId)
   return trips
 }
 
@@ -99,4 +100,20 @@ export async function deleteUserTrip(userId, tripId) {
 
 export async function duplicateUserTrip(userId, trip) {
   return createUserTrip(userId, { ...trip, name: `Copy of ${trip.name}`, status: 'saved' })
+}
+
+export async function generateAiItinerary({ destination, startDate, endDate, currency, budgetLevel, preferences }) {
+  const response = await apiRequest('ai/itineraries/generate', {
+    method: 'POST',
+    body: { destination, startDate, endDate, currency, budgetLevel, preferences },
+  })
+  return response?.data?.itinerary
+}
+
+export async function modifyAiItinerary(itinerary, instructions) {
+  const response = await apiRequest('ai/itineraries/modify', {
+    method: 'POST',
+    body: { itinerary, instructions },
+  })
+  return response?.data?.itinerary
 }

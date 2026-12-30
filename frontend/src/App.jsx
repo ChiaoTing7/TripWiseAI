@@ -5,6 +5,7 @@ import { DashboardPage, ItineraryResultsPage, MyTripsPage } from './TravelPages.
 import AuthPage from './AuthPages.jsx'
 import { getSession, signOut } from './authStore.js'
 import { onAuthExpired } from './apiClient.js'
+import { getTripById } from './tripStore.js'
 
 const destinations = [
   { name: 'Japan', place: 'East Asia', description: 'Quiet temples, neon nights, and a world of little discoveries.', image: 'https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=1000&q=85', alt: 'Traditional Japanese street with a pagoda in the distance', days: '10–14 days', icon: '✳' },
@@ -92,8 +93,13 @@ function Footer() {
 }
 
 function App() {
-  const pathname = window.location.pathname
+  const [pathname, setPathname] = useState(window.location.pathname)
   const session = getSession()
+  useEffect(() => {
+    const updatePath = () => setPathname(window.location.pathname)
+    window.addEventListener('popstate', updatePath)
+    return () => window.removeEventListener('popstate', updatePath)
+  }, [])
   if (pathname === '/planner') return <TripPlanner />
   if (pathname === '/signin' || pathname === '/sign-in') return <AuthPage mode="signin" />
   if (pathname === '/signup' || pathname === '/sign-up') return <AuthPage mode="signup" />
@@ -101,8 +107,47 @@ function App() {
   if (pathname === '/dashboard') return <ProtectedPage session={session}><DashboardPage /></ProtectedPage>
   if (pathname === '/trips') return <ProtectedPage session={session}><MyTripsPage /></ProtectedPage>
   const itineraryMatch = pathname.match(/^\/itinerary\/([^/]+)\/?$/)
-  if (itineraryMatch) return <ItineraryResultsPage tripId={decodeURIComponent(itineraryMatch[1])} />
+  if (itineraryMatch) {
+    const tripId = decodeURIComponent(itineraryMatch[1])
+    return <><UnsavedTripExitGuard tripId={tripId} /><ItineraryResultsPage tripId={tripId} /></>
+  }
   return <><Navigation /><main><div className="hero-shell"><Hero /></div><div className="page-shell"><Destinations /></div><HowItWorks /><div className="page-shell"><Features /></div><FinalCallout /></main><Footer /></>
+}
+
+function UnsavedTripExitGuard({ tripId }) {
+  useEffect(() => {
+    let allowNextUnload = false
+    const hasUnsavedTrip = () => {
+      const trip = getTripById(tripId, getSession()?.userId)
+      return Boolean(trip && !trip.saved)
+    }
+    const onBeforeUnload = (event) => {
+      if (allowNextUnload || !hasUnsavedTrip()) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    const onDocumentClick = (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null
+      if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download') || !hasUnsavedTrip()) return
+      const destination = new URL(anchor.href, window.location.href)
+      if (destination.pathname === window.location.pathname && destination.search === window.location.search) return
+      if (!window.confirm('Discard this unsaved trip and leave this page? Choose Cancel to stay.')) {
+        event.preventDefault()
+        return
+      }
+      allowNextUnload = true
+    }
+
+    window.addEventListener('beforeunload', onBeforeUnload)
+    document.addEventListener('click', onDocumentClick, true)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      document.removeEventListener('click', onDocumentClick, true)
+    }
+  }, [tripId])
+
+  return null
 }
 
 function ProtectedPage({ session, children }) {

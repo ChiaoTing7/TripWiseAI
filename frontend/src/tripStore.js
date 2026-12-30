@@ -1,6 +1,15 @@
 const GUEST_STORAGE_KEY = 'tripwise.guestTrips.v1'
 const LEGACY_STORAGE_KEY = 'tripwise.trips.v1'
 const USER_STORAGE_PREFIX = 'tripwise.userTrips.v1:'
+const unsavedTripsByOwner = new Map()
+
+function ownerKey(userId = null) {
+  return userId ? String(userId) : 'guest'
+}
+
+function getUnsavedTrips(userId = null) {
+  return unsavedTripsByOwner.get(ownerKey(userId)) || []
+}
 
 const budgetPerPerson = {
   MYR: { budget: 180, moderate: 420, luxury: 950 },
@@ -146,7 +155,8 @@ const VALID_TRIP_STATUSES = new Set(['saved', 'confirmed'])
 function normalizeTrip(trip) {
   const hasValidStatus = VALID_TRIP_STATUSES.has(trip.status)
   const status = hasValidStatus ? trip.status : 'saved'
-  const saved = hasValidStatus ? (trip.saved === undefined ? true : trip.saved) : true
+  const legacyUnsavedStatus = ['draft', 'planning'].includes(String(trip.status).toLowerCase())
+  const saved = trip.saved === undefined ? !legacyUnsavedStatus : trip.saved
   if (status === trip.status && saved === trip.saved) return trip
   return { ...trip, status, saved }
 }
@@ -200,15 +210,14 @@ function getGuestTrips() {
     const stored = localStorage.getItem(GUEST_STORAGE_KEY)
     if (stored !== null) {
       const trips = JSON.parse(stored)
-      const migrated = trips.map(normalizeTrip)
-      if (migrated.some((trip, index) => trip !== trips[index])) localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(migrated))
+      const migrated = trips.map(normalizeTrip).filter((trip) => trip.saved)
+      if (migrated.length !== trips.length || migrated.some((trip, index) => trip !== trips[index])) localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(migrated))
       return migrated
     }
     const legacy = localStorage.getItem(LEGACY_STORAGE_KEY)
     if (legacy !== null) {
       const previousTrips = JSON.parse(legacy)
-      localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(previousTrips))
-      const migrated = previousTrips.map(normalizeTrip)
+      const migrated = previousTrips.map(normalizeTrip).filter((trip) => trip.saved)
       localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(migrated))
       return migrated
     }
@@ -223,27 +232,31 @@ function getUserStorageKey(userId) {
 }
 
 export function getTrips(userId = null) {
-  if (!userId) return getGuestTrips()
+  if (!userId) return [...getUnsavedTrips(), ...getGuestTrips()]
   try {
     const key = getUserStorageKey(userId)
     const stored = localStorage.getItem(key)
     if (stored !== null) {
       const trips = JSON.parse(stored)
-      const migrated = trips.map(normalizeTrip)
-      if (migrated.some((trip, index) => trip !== trips[index])) localStorage.setItem(key, JSON.stringify(migrated))
-      return migrated
+      const migrated = trips.map(normalizeTrip).filter((trip) => trip.saved)
+      if (migrated.length !== trips.length || migrated.some((trip, index) => trip !== trips[index])) localStorage.setItem(key, JSON.stringify(migrated))
+      return [...getUnsavedTrips(userId), ...migrated]
     }
     const samples = getSampleTrips()
     localStorage.setItem(key, JSON.stringify(samples))
-    return samples
+    return [...getUnsavedTrips(userId), ...samples]
   } catch {
-    return []
+    return getUnsavedTrips(userId)
   }
 }
 
 export function saveTrips(trips, userId = null) {
   try {
-    localStorage.setItem(userId ? getUserStorageKey(userId) : GUEST_STORAGE_KEY, JSON.stringify(trips))
+    const savedTrips = trips.filter((trip) => trip.saved)
+    const unsavedTrips = trips.filter((trip) => !trip.saved)
+    if (unsavedTrips.length) unsavedTripsByOwner.set(ownerKey(userId), unsavedTrips)
+    else unsavedTripsByOwner.delete(ownerKey(userId))
+    localStorage.setItem(userId ? getUserStorageKey(userId) : GUEST_STORAGE_KEY, JSON.stringify(savedTrips))
     return true
   } catch {
     return false
@@ -260,6 +273,18 @@ export function upsertTrip(trip, userId = null) {
   return ownedTrip
 }
 
+export function storeUnsavedTrip(trip, userId = null) {
+  const now = new Date().toISOString()
+  return upsertTrip({
+    ...trip,
+    id: trip.id || makeId(),
+    saved: false,
+    status: 'saved',
+    createdAt: trip.createdAt || now,
+    updatedAt: trip.updatedAt || now,
+  }, userId)
+}
+
 export function getTripById(id, userId = null) {
   return getTrips(userId).find((trip) => trip.id === id) || null
 }
@@ -269,7 +294,7 @@ export function claimGuestTrip(id, userId) {
   if (!guestTrip || !userId) return null
   const savedTrip = { ...guestTrip, ownerId: userId, saved: true, status: 'saved', updatedAt: new Date().toISOString() }
   upsertTrip(savedTrip, userId)
-  saveTrips(getGuestTrips().filter((trip) => trip.id !== id))
+  saveTrips(getTrips().filter((trip) => trip.id !== id))
   return savedTrip
 }
 

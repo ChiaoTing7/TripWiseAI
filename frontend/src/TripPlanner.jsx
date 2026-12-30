@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { getSession } from './authStore.js'
-import { createTripFromPreferences, getTripById } from './tripStore.js'
-import { updateUserTrip } from './tripApi.js'
+import { getTripById, storeUnsavedTrip } from './tripStore.js'
+import { generateAiItinerary, updateUserTrip } from './tripApi.js'
+import { GuestAuthModal } from './AuthPages.jsx'
+import { navigateTo } from './navigation.js'
 import './TripPlanner.css'
 
 function toISODate(date) {
@@ -197,7 +199,7 @@ function PlannerSidebar({ form, currentStep }) {
 
 function TripPlanner() {
   const [currentStep, setCurrentStep] = useState(0)
-  const session = getSession()
+  const [session, setSession] = useState(() => getSession())
   const editingId = new URLSearchParams(window.location.search).get('edit')
   const existingTrip = editingId ? getTripById(editingId, session?.userId) : null
   const [form, setForm] = useState(() => existingTrip ? {
@@ -212,6 +214,8 @@ function TripPlanner() {
     pace: existingTrip.pace,
   } : { destinations: [], startDate: '', endDate: '', adults: 2, children: 0, budget: 'moderate', currency: 'MYR', interests: [], pace: 'balanced' })
   const [errors, setErrors] = useState({})
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [authModalOpen, setAuthModalOpen] = useState(false)
   const update = (field, value) => { setForm((previous) => ({ ...previous, [field]: value })); setErrors((previous) => ({ ...previous, [field]: '' })) }
   const validate = () => {
     const nextErrors = {}
@@ -228,16 +232,55 @@ function TripPlanner() {
   }
   const goNext = () => { if (validate()) setCurrentStep((step) => Math.min(steps.length - 1, step + 1)) }
   const goBack = () => { setErrors({}); setCurrentStep((step) => Math.max(0, step - 1)) }
-  const submitTrip = async () => {
-    const trip = createTripFromPreferences(form, editingId, session?.userId)
-    if (editingId && session) {
+  const submitTrip = async (activeSession = session) => {
+    if (editingId && activeSession) {
       try {
-        const updated = await updateUserTrip(session.userId, trip)
-        window.location.assign(`/itinerary/${updated.id}`)
+        const trip = getTripById(editingId, activeSession.userId)
+        const updatedLocalTrip = {
+          ...trip,
+          destinations: form.destinations,
+          startDate: form.startDate,
+          endDate: form.endDate,
+          adults: form.adults,
+          children: form.children,
+          budget: form.budget,
+          currency: form.currency,
+          interests: form.interests,
+          pace: form.pace,
+        }
+        if (!trip) throw new Error('Trip details are not available. Return to My Trips and try again.')
+        const updated = await updateUserTrip(activeSession.userId, updatedLocalTrip)
+        navigateTo(`/itinerary/${updated.id}`)
       } catch (error) { setErrors({ submit: error.message }) }
       return
     }
-    window.location.assign(`/itinerary/${trip.id}`)
+    setIsGenerating(true)
+    setErrors({})
+    try {
+      const generated = await generateAiItinerary({
+        destination: form.destinations.join(' · '),
+        startDate: form.startDate,
+        endDate: form.endDate,
+        currency: form.currency,
+        budgetLevel: form.budget,
+        preferences: {
+          adults: form.adults,
+          children: form.children,
+          interests: form.interests,
+          pace: form.pace,
+        },
+      })
+      const trip = storeUnsavedTrip(generated, activeSession?.userId)
+      navigateTo(`/itinerary/${trip.id}`)
+    } catch (error) {
+      if (!activeSession && error.status === 429) {
+        setAuthModalOpen(true)
+        return
+      }
+      setErrors({ submit: error.message || 'AI itinerary generation could not be completed.' })
+    } finally {
+      setIsGenerating(false)
+    }
   }
 
   const stepContent = [
@@ -250,7 +293,7 @@ function TripPlanner() {
     <ReviewStep key="review" form={form} onEdit={(step) => setCurrentStep(step)} />,
   ]
 
-  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else submitTrip() }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div>{errors.submit && <p className="field-error" role="alert">{errors.submit}</p>}<div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit">Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit"><PlannerIcon name="spark" size={18} />Generate My Trip</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> Mock planning experience</span></footer></div>
+  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else submitTrip() }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div>{errors.submit && <p className="field-error" role="alert">{errors.submit}</p>}<div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit">Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit" disabled={isGenerating}><PlannerIcon name="spark" size={18} />{isGenerating ? 'Planning your trip…' : 'Generate My Trip'}</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> AI-assisted planning</span></footer>{authModalOpen && <GuestAuthModal title="Sign in to keep planning" onClose={() => setAuthModalOpen(false)} onAuthenticated={(authenticatedSession) => { setSession(authenticatedSession); setAuthModalOpen(false); void submitTrip(authenticatedSession) }} />}</div>
 }
 
 export default TripPlanner
