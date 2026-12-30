@@ -4,6 +4,7 @@ import { getTripById, getTrips, storeUnsavedTrip, updateTrip } from './tripStore
 import { generateAiItinerary, updateUserTrip } from './tripApi.js'
 import { GuestAuthModal } from './AuthPages.jsx'
 import { navigateTo } from './navigation.js'
+import { budgetAmounts } from './budget.js'
 import './TripPlanner.css'
 
 function toISODate(date) {
@@ -35,11 +36,6 @@ const budgetLevels = [
   { id: 'luxury', title: 'Luxury', note: 'Boutique stays & elevated experiences', amount: 500 },
 ]
 const currencies = ['MYR', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD']
-const budgetAmounts = {
-  MYR: [450, 1000, 2300],
-  USD: [100, 220, 500], EUR: [90, 200, 450], GBP: [80, 175, 400],
-  JPY: [15000, 32000, 75000], CAD: [135, 300, 675], AUD: [150, 330, 750],
-}
 const currencySymbols = { MYR: 'RM', USD: '$', EUR: '€', GBP: '£', JPY: '¥', CAD: 'CA$', AUD: 'A$' }
 
 function PlannerIcon({ name, size = 18 }) {
@@ -316,7 +312,7 @@ function TripPlanner() {
     <ReviewStep key="review" form={form} onEdit={(step) => setCurrentStep(step)} />,
   ]
 
-  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else submitTrip() }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div>{errors.submit && <p className="field-error" role="alert">{errors.submit}</p>}<div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit">Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit" disabled={isGenerating}><PlannerIcon name="spark" size={18} />{isGenerating ? 'Planning your trip…' : 'Generate My Trip'}</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> AI-assisted planning</span></footer>{authModalOpen && <GuestAuthModal title="Sign in to keep planning" onClose={() => setAuthModalOpen(false)} onAuthenticated={(authenticatedSession) => { setSession(authenticatedSession); setAuthModalOpen(false); void submitTrip(authenticatedSession) }} />}</div>
+  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else submitTrip() }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div>{errors.submit && <p className="field-error" role="alert">{errors.submit}</p>}<div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit">Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit" disabled={isGenerating}><PlannerIcon name="spark" size={18} />{isGenerating ? 'Planning your trip…' : errors.submit ? 'Try again' : 'Generate My Trip'}</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> AI-assisted planning</span></footer>{authModalOpen && <GuestAuthModal title="Sign in to keep planning" onClose={() => setAuthModalOpen(false)} onAuthenticated={(authenticatedSession) => { setSession(authenticatedSession); setAuthModalOpen(false); void submitTrip(authenticatedSession) }} />}</div>
 }
 
 export default TripPlanner

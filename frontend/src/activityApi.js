@@ -1,6 +1,29 @@
 import { apiRequest } from './apiClient.js'
 
 const tripActivityLoads = new Map()
+const ACTIVITY_META_PREFIX = 'tripwise-meta:'
+
+function activityReason(activity) {
+  const metadata = {
+    place: activity.place || null,
+    placeVerification: activity.placeVerification || null,
+    conflictAcknowledgement: activity.conflictAcknowledgement || null,
+    mealSlot: activity.mealSlot || null,
+    mealOptions: Array.isArray(activity.mealOptions) ? activity.mealOptions : [],
+    selectedRestaurantId: activity.selectedRestaurantId || null,
+    mealSkipped: Boolean(activity.mealSkipped),
+  }
+  if (!metadata.place && !metadata.placeVerification && !metadata.conflictAcknowledgement && !metadata.mealSlot && !metadata.mealOptions.length && !metadata.selectedRestaurantId && !metadata.mealSkipped) return activity.reason || null
+  return `${ACTIVITY_META_PREFIX}${JSON.stringify({ reason: activity.reason || null, ...metadata })}`
+}
+
+function parseActivityReason(reason) {
+  if (typeof reason !== 'string' || !reason.startsWith(ACTIVITY_META_PREFIX)) return { reason: reason || null }
+  try {
+    const metadata = JSON.parse(reason.slice(ACTIVITY_META_PREFIX.length))
+    return metadata && typeof metadata === 'object' ? metadata : { reason }
+  } catch { return { reason } }
+}
 
 function endpoint(tripId, activityId = null) {
   const base = `trips/${encodeURIComponent(tripId)}/activities`
@@ -22,9 +45,10 @@ export function activityToApi(activity, day) {
     location: activity.location || null,
     date: day.date,
     dayNumber: day.dayNumber,
+    startTime: activity.startTime || null,
     durationMinutes: activity.durationMinutes ?? null,
     estimatedCost: activity.estimatedCost ?? null,
-    imageUrl: activity.image || activity.imageUrl || null,
+    reason: activityReason(activity),
     provenance: activity.provenance || null,
     transportMode: transport?.mode || null,
     transportDurationMinutes: durationValue(transport?.durationMinutes ?? transport?.duration),
@@ -34,7 +58,9 @@ export function activityToApi(activity, day) {
 }
 
 export function activityFromApi(activity) {
+  const metadata = parseActivityReason(activity.reason)
   return {
+    ...metadata,
     id: activity.id,
     dayNumber: activity.dayNumber,
     date: activity.date,
@@ -42,9 +68,9 @@ export function activityFromApi(activity) {
     description: activity.description || '',
     category: activity.category || 'Explore',
     location: activity.location || '',
+    startTime: activity.startTime || '',
     durationMinutes: activity.durationMinutes ?? 0,
     estimatedCost: activity.estimatedCost ?? 0,
-    image: activity.imageUrl || '',
     provenance: activity.provenance || 'user',
     transportAfter: activity.transportMode ? {
       mode: activity.transportMode,

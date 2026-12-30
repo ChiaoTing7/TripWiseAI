@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { LngLatBounds, Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { getSession, signOut } from './authStore.js'
 import { GuestAuthModal } from './AuthPages.jsx'
 import {
@@ -15,6 +18,9 @@ import { navigateTo } from './navigation.js'
 import './TravelPages.css'
 import { createUserTrip, deleteUserTrip, duplicateUserTrip, getUserTrip, listUserTrips, modifyAiItinerary, setUserTripStatus, updateUserTrip } from './tripApi.js'
 import { createTripActivity, deleteTripActivity, loadOrCreateTripActivities, saveItineraryActivities, updateTripActivity } from './activityApi.js'
+import { getBudgetPerPersonDay } from './budget.js'
+
+setWorkerUrl(mapWorkerUrl)
 
 function Icon({ name, size = 18 }) {
   const attrs = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
@@ -147,20 +153,148 @@ function AiProviderStatus({ provider }) {
   if (!provider) return null
   const label = provider.provider === 'mock'
     ? 'This itinerary was generated using Mock AI.'
-    : `Generated using OpenAI ${provider.model === 'gpt-4.1-mini' ? 'GPT-4.1 mini' : provider.model || 'configured model'}.`
+    : `Generated using Google Gemini ${provider.model || 'configured model'}.`
   return <div className={`ai-provider-status${provider.provider === 'mock' ? ' ai-provider-status--mock' : ''}`} role="status"><strong>{label}</strong>{provider.provider === 'mock' && provider.fallbackReason && <span>Reason: {provider.fallbackReason}</span>}</div>
 }
 
-function MapPlaceholder({ day, mapProvider }) {
-  const places = day.activities.map((activity) => activity.location)
-  const mockMaps = mapProvider?.provider === 'mock_maps' || !mapProvider
-  return <section className="route-map-card"><div className="route-map-heading"><div><span className="eyebrow">A SENSE OF THE ROUTE</span><h2>Places in the <em>mix.</em></h2></div><span className="map-placeholder-tag"><Icon name="map" size={14} /> Illustrative · Not to scale</span></div><div className="route-map-canvas"><div className="map-contour map-contour--one" /><div className="map-contour map-contour--two" /><div className="map-route-line" /><span className="map-pin map-pin--one"><i>1</i></span><span className="map-pin map-pin--two"><i>2</i></span><span className="map-pin map-pin--three"><i>3</i></span><span className="map-area-label map-area-label--one">OLD QUARTER</span><span className="map-area-label map-area-label--two">RIVERSIDE</span><span className="map-compass">N <Icon name="compass" size={15} /></span><div className="map-place-list">{places.map((place, index) => <span key={`${place}-${index}`}><i>{index + 1}</i>{place}</span>)}</div></div><p className="map-disclaimer">A visual grouping of your sample stops. This isn’t a live map or navigation route.</p>{mockMaps ? <div className="map-provider-status"><strong>This map currently uses simulated location and route data.</strong><span>Reason: {mapProvider?.reason || 'Google Maps API is currently unavailable due to billing limitations.'}</span><span>Locations, coordinates, distances and travel times are simulated and have not been verified using live Google Maps data.</span></div> : mapProvider?.available === false ? <div className="map-provider-status"><strong>No verified live map data is available.</strong><span>{mapProvider.reason}</span></div> : <div className="map-provider-status"><strong>Google Places location details are enabled.</strong><span>This illustration and route timing are not a live Google Maps route.</span></div>}</section>
+function MapLibreDayMap({ day, mapProvider }) {
+  const containerRef = useRef(null)
+  const [mapError, setMapError] = useState('')
+  const places = useMemo(() => {
+    const seen = new Set()
+    return day.activities.flatMap((activity) => {
+      const place = activity.place
+      if (!place || !Number.isFinite(place.latitude) || !Number.isFinite(place.longitude) || seen.has(place.placeId)) return []
+      seen.add(place.placeId)
+      return [{ ...place, title: activity.title }]
+    })
+  }, [day.activities])
+  useEffect(() => {
+    if (!containerRef.current || !places.length) return undefined
+    setMapError('')
+    const map = new MapLibreMap({ container: containerRef.current, style: 'https://tiles.openfreemap.org/styles/bright', center: [places[0].longitude, places[0].latitude], zoom: 12, attributionControl: true })
+    map.once('load', () => {
+      const features = places.map((place, index) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [place.longitude, place.latitude] }, properties: { title: `${index + 1}. ${place.title}` } }))
+      map.addSource('day-stops', { type: 'geojson', data: { type: 'FeatureCollection', features } })
+      map.addLayer({ id: 'day-stop-circles', type: 'circle', source: 'day-stops', paint: { 'circle-radius': 8, 'circle-color': '#d47a57', 'circle-stroke-width': 2, 'circle-stroke-color': '#fffdf7' } })
+      map.addLayer({ id: 'day-stop-labels', type: 'symbol', source: 'day-stops', layout: { 'text-field': ['get', 'title'], 'text-offset': [0, 1.4], 'text-size': 11, 'text-anchor': 'top' }, paint: { 'text-color': '#21483f', 'text-halo-color': '#fffdf7', 'text-halo-width': 1.5 } })
+      if (places.length > 1) {
+        map.addSource('day-order', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: places.map((place) => [place.longitude, place.latitude]) }, properties: {} } })
+        map.addLayer({ id: 'day-order-line', type: 'line', source: 'day-order', paint: { 'line-color': '#62846d', 'line-width': 2, 'line-dasharray': [2, 2] } })
+      }
+      const bounds = new LngLatBounds()
+      places.forEach((place) => bounds.extend([place.longitude, place.latitude]))
+      if (places.length > 1) map.fitBounds(bounds, { padding: 48, maxZoom: 14 })
+    })
+    map.on('error', (event) => { if (event.error) setMapError('The map tiles could not be loaded right now.') })
+    return () => map.remove()
+  }, [places])
+  return <section className="route-map-card"><div className="route-map-heading"><div><span className="eyebrow">THIS DAY’S VERIFIED STOPS</span><h2>Places in the <em>mix.</em></h2></div><span className="map-placeholder-tag"><Icon name="map" size={14} /> MapLibre</span></div>{places.length ? <div ref={containerRef} className="maplibre-day-canvas" aria-label={`Map of ${places.length} verified places for day ${day.dayNumber}`} /> : <div className="maplibre-empty"><Icon name="pin" size={20} /><span>No verified Geoapify places are available for this day.</span></div>}{mapError && <p className="map-provider-status" role="status">{mapError}</p>}<p className="map-disclaimer">Dashed connectors show visit order only, not road routes.</p><div className="map-provider-status"><strong>{mapProvider?.provider === 'geoapify_places' && mapProvider.available !== false ? 'Locations were verified with Geoapify.' : mapProvider?.reason || 'Verified place data is unavailable.'}</strong><span>Map tiles use OpenFreeMap. Timeline travel durations are AI estimates because no routing service is configured.</span></div></section>
 }
 
-function ActivityDialog({ activity, onClose, onSave, currency }) {
-  const [draft, setDraft] = useState(() => activity ? { ...activity } : { title: '', description: '', location: '', category: 'Culture', durationMinutes: 90, estimatedCost: 0 })
-  const update = (key, value) => setDraft((previous) => ({ ...previous, [key]: value }))
-  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="activity-dialog" onSubmit={(event) => { event.preventDefault(); onSave(draft) }}><button className="dialog-close" type="button" onClick={onClose} aria-label="Close activity editor"><Icon name="close" size={18} /></button><p className="eyebrow">MAKE THIS MOMENT YOURS</p><h2>{activity ? 'Edit activity' : 'Add an activity'}</h2><label>Activity name<input required value={draft.title} onChange={(event) => update('title', event.target.value)} /></label><label>What’s the idea?<textarea rows="3" value={draft.description} onChange={(event) => update('description', event.target.value)} /></label><label>Area or neighbourhood<input value={draft.location} onChange={(event) => update('location', event.target.value)} /></label><div className="activity-dialog-fields"><label>Category<select value={draft.category} onChange={(event) => update('category', event.target.value)}>{['Culture', 'Food', 'Nature', 'Shopping', 'Adventure', 'History', 'Relaxation', 'Explore'].map((item) => <option key={item}>{item}</option>)}</select></label><label>Duration (minutes)<input type="number" min="15" max="720" step="15" value={draft.durationMinutes} onChange={(event) => update('durationMinutes', Number(event.target.value))} /></label><label>Estimated group cost ({currency})<input type="number" min="0" step="1" value={draft.estimatedCost} onChange={(event) => update('estimatedCost', Number(event.target.value))} /></label></div><div className="dialog-actions"><button type="button" onClick={onClose}>Cancel</button><button type="submit">Save activity</button></div></form></div>
+function activityTimeRange(activity) {
+  if (!activity.startTime) return 'Time flexible'
+  const [hours, minutes] = activity.startTime.split(':').map(Number)
+  const start = hours * 60 + minutes
+  const end = start + (Number(activity.durationMinutes) || 0)
+  const format = (value) => `${String(Math.floor((value % 1440) / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`
+  return `${format(start)}–${format(end)}`
+}
+
+function activityStartMinutes(activity) {
+  const [hours, minutes] = String(activity.startTime || '23:59').split(':').map(Number)
+  return hours * 60 + minutes
+}
+
+function transportDurationMinutes(transport) {
+  return Number(transport?.durationMinutes) || Number.parseInt(String(transport?.duration || ''), 10) || 0
+}
+
+function formatClock(minutes) {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+}
+
+function timeValue(value) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || ''))) return null
+  return activityStartMinutes({ startTime: value })
+}
+
+function TimelineActivityCard({ activity, index, count, currency, onMove, onEdit, onDelete, onSelectRestaurant, onSkipMeal }) {
+  const isMeal = Boolean(activity.mealSlot)
+  return <>
+    <article className={`itinerary-activity-card${isMeal ? ' itinerary-activity-card--meal' : ''}`}>
+      <div className="activity-details"><div className="activity-title-row"><div><span className="activity-time-label">{activityTimeRange(activity)}</span><h3>{activity.title}</h3>{(activity.place || activity.placeVerification) && <span className={`place-verification-badge${activity.place || activity.placeVerification === 'verified' ? ' place-verification-badge--verified' : ' place-verification-badge--unverified'}`}>{activity.place || activity.placeVerification === 'verified' ? 'Verified' : 'Unverified'}</span>}</div><div className="activity-edit-actions">{!isMeal && <><button type="button" disabled={index === 0} onClick={() => onMove(index, -1)} aria-label={`Move ${activity.title} earlier`} title="Move earlier"><Icon name="up" size={15} /></button><button type="button" disabled={index === count - 1} onClick={() => onMove(index, 1)} aria-label={`Move ${activity.title} later`} title="Move later"><Icon name="down" size={15} /></button></>}<button type="button" onClick={() => onEdit(activity, index)} aria-label={`Edit ${activity.title}`} title="Edit"><Icon name="edit" size={15} /></button><button type="button" onClick={() => onDelete(activity, index)} aria-label={`Delete ${activity.title}`} title="Delete"><Icon name="trash" size={15} /></button></div></div>
+        <p>{activity.description}</p>{activity.location && <span className="activity-location"><Icon name="pin" size={13} />{activity.location}</span>}<div className="activity-facts"><span><Icon name="clock" size={14} />{activity.durationMinutes} min</span><span><Icon name="wallet" size={14} />~{formatMoney(activity.estimatedCost, currency)} estimate</span></div>
+        {isMeal && activity.mealOptions?.length > 0 && !activity.mealSkipped && <div className="meal-recommendations"><div className="meal-recommendations-heading"><strong>Nearby restaurant ideas</strong><span>Choose one or skip this slot</span></div>{activity.mealOptions.map((option) => <article className="meal-option-card" key={option.placeId}><div className="meal-option-copy"><strong>{option.name} <span className="place-verification-badge place-verification-badge--verified">Verified</span></strong><span>{option.address}</span><small>{option.distanceKm === null ? 'Nearby · distance unavailable' : `About ${option.distanceKm} km straight-line`} · ~{formatMoney(option.estimatedCost, currency)}</small></div><button type="button" onClick={() => onSelectRestaurant(activity, option)}>{activity.selectedRestaurantId === option.placeId ? 'Selected' : 'Select'}</button></article>)}</div>}
+        {isMeal && <button className="meal-skip-button" type="button" onClick={() => onSkipMeal(activity)}>{activity.mealSkipped ? 'Restore restaurant ideas' : 'Skip this meal slot'}</button>}
+      </div>
+    </article>
+    {activity.transportAfter && <article className="timeline-travel-segment"><span className="timeline-event-time">{formatClock(activityStartMinutes(activity) + (Number(activity.durationMinutes) || 0))}–{formatClock(activityStartMinutes(activity) + (Number(activity.durationMinutes) || 0) + transportDurationMinutes(activity.transportAfter))}</span><Icon name={activity.transportAfter.mode === 'Walk' ? 'walk' : activity.transportAfter.mode === 'Local transit' ? 'train' : 'car'} size={14} /><span>Travel after {activity.title}: {activity.transportAfter.mode} · {activity.transportAfter.duration} · ~{formatMoney(activity.transportAfter.estimatedCost, currency)}</span><small>Estimated · not live route data</small></article>}
+  </>
+}
+
+function ActivityDialog({ activity, day, existingActivities, onClose, onSave, currency }) {
+  const initialStart = activity?.startTime || '10:00'
+  const initialEnd = formatClock(timeValue(initialStart) + (Number(activity?.durationMinutes) || 90))
+  const [draft, setDraft] = useState(() => activity ? { ...activity, startTime: initialStart, endTime: initialEnd } : { title: '', description: '', location: '', category: 'Explore', startTime: '10:00', endTime: '11:30', estimatedCost: '' })
+  const [formError, setFormError] = useState('')
+  const [conflictWarning, setConflictWarning] = useState(null)
+  const update = (key, value) => {
+    setDraft((previous) => ({ ...previous, [key]: value }))
+    setFormError('')
+    if (key === 'startTime' || key === 'endTime') {
+      setConflictWarning(null)
+    }
+  }
+  const submit = async (event, addAnyway = false) => {
+    event?.preventDefault()
+    if (!String(draft.title || '').trim()) {
+      setFormError('Enter an activity name before saving.')
+      return
+    }
+    const start = timeValue(draft.startTime)
+    const end = timeValue(draft.endTime)
+    if (start === null || end === null || end <= start) {
+      setFormError('Enter a valid start and end time. The end time must be later than the start time.')
+      return
+    }
+    if (draft.estimatedCost !== '' && (!Number.isFinite(Number(draft.estimatedCost)) || Number(draft.estimatedCost) < 0)) {
+      setFormError('Estimated cost must be zero or greater.')
+      return
+    }
+    const candidateEnd = end + transportDurationMinutes(activity?.transportAfter)
+    const conflicts = existingActivities.filter((existing) => {
+      if (String(existing.id) === String(activity?.id)) return false
+      const existingStart = timeValue(existing.startTime)
+      if (existingStart === null) return false
+      const existingEnd = existingStart + (Number(existing.durationMinutes) || 0) + transportDurationMinutes(existing.transportAfter)
+      return start < existingEnd && candidateEnd > existingStart
+    })
+    const conflictAcknowledgement = conflicts.length ? JSON.stringify({ start, end, conflicts: conflicts.map((conflict) => ({ id: String(conflict.id), start: conflict.startTime, end: activityTimeRange(conflict) })).sort((left, right) => left.id.localeCompare(right.id)) }) : null
+    if (conflicts.length && activity?.conflictAcknowledgement !== conflictAcknowledgement && !addAnyway) {
+      setConflictWarning({ acknowledgement: conflictAcknowledgement, activities: conflicts })
+      return
+    }
+    setConflictWarning(null)
+    const location = String(draft.location || '').trim()
+    const placeDetailsChanged = Boolean(activity?.place && (draft.title.trim() !== activity.title || location !== activity.location))
+    const nextActivity = {
+      ...draft,
+      title: draft.title.trim(),
+      location,
+      description: String(draft.description || '').trim(),
+      startTime: draft.startTime,
+      durationMinutes: end - start,
+      estimatedCost: draft.estimatedCost === '' ? 0 : Number(draft.estimatedCost),
+      place: placeDetailsChanged || !activity ? null : activity?.place || null,
+      placeId: placeDetailsChanged || !activity ? null : activity?.placeId || null,
+      placeVerification: placeDetailsChanged || !activity ? (location ? 'unverified' : null) : activity?.placeVerification || null,
+      placeSearchQuery: '',
+      conflictAcknowledgement: conflicts.length ? conflictAcknowledgement : null,
+    }
+    await onSave(nextActivity)
+  }
+  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="activity-dialog" onSubmit={submit}><button className="dialog-close" type="button" onClick={onClose} aria-label="Close activity editor"><Icon name="close" size={18} /></button><p className="eyebrow">MAKE THIS MOMENT YOURS</p><h2>{activity ? 'Edit activity' : 'Add an activity'}</h2><label>Activity name<input required value={draft.title} onChange={(event) => update('title', event.target.value)} /></label><div className="activity-dialog-fields"><label>Day / date<input readOnly value={`Day ${day.dayNumber} · ${formatDate(day.date,{weekday:'short',month:'short',day:'numeric'})}`} /></label><label>Start time<input required type="time" value={draft.startTime} disabled={Boolean(activity?.mealSlot)} onChange={(event) => update('startTime', event.target.value)} /></label><label>End time<input required type="time" value={draft.endTime} disabled={Boolean(activity?.mealSlot)} onChange={(event) => update('endTime', event.target.value)} /></label></div><label>Location (optional)<input value={draft.location || ''} onChange={(event) => update('location', event.target.value)} /></label><label>Description (optional)<textarea rows="3" value={draft.description || ''} onChange={(event) => update('description', event.target.value)} /></label><label>Estimated cost ({currency}, optional)<input type="number" min="0" step="0.01" value={draft.estimatedCost ?? ''} onChange={(event) => update('estimatedCost', event.target.value)} /></label>{formError && <p className="activity-form-error" role="alert">{formError}</p>}{conflictWarning && <section className="activity-conflict-warning" role="alert"><strong>This time overlaps existing itinerary items:</strong><ul>{conflictWarning.activities.map((conflict) => <li key={conflict.id || `${conflict.title}-${conflict.startTime}`}>{conflict.title} · {activityTimeRange(conflict)}</li>)}</ul><p>Nothing else will be moved or changed.</p><button type="button" onClick={() => submit(null, true)}>Add Anyway</button></section>}<div className="dialog-actions"><button type="button" onClick={onClose}>Cancel</button>{!conflictWarning && <button type="submit">Save activity</button>}</div></form></div>
 }
 
 function ItineraryEmpty({ missingId }) {
@@ -190,6 +324,7 @@ export function ItineraryResultsPage({ tripId }) {
   const [previewTrip, setPreviewTrip] = useState(null)
   const [aiInstructions, setAiInstructions] = useState('')
   const [isPreviewing, setIsPreviewing] = useState(false)
+  const [aiModifyFailed, setAiModifyFailed] = useState(false)
   const [isApplying, setIsApplying] = useState(false)
   const [activitiesReadyTripId, setActivitiesReadyTripId] = useState(() => (!userId || !getTripById(tripId, userId)?.saved ? String(tripId) : null))
   const activitiesReady = !trip?.saved || activitiesReadyTripId === String(tripId)
@@ -201,6 +336,7 @@ export function ItineraryResultsPage({ tripId }) {
   const [saveActivitiesPending, setSaveActivitiesPending] = useState(false)
   const [isSavingTrip, setIsSavingTrip] = useState(false)
   const [statusCandidate, setStatusCandidate] = useState(null)
+  const [restaurantCandidate, setRestaurantCandidate] = useState(null)
   useEffect(() => { tripRef.current = trip }, [trip])
   useEffect(() => {
     const currentTrip = tripRef.current
@@ -223,6 +359,12 @@ export function ItineraryResultsPage({ tripId }) {
   if (!trip.days?.length) return <ItineraryEmpty missingId={false} />
   const displayTrip = previewTrip || trip
   const day = displayTrip.days[Math.min(activeDay, displayTrip.days.length - 1)]
+  const chronologicalActivities = [...day.activities].sort((left, right) => activityStartMinutes(left) - activityStartMinutes(right))
+  const travellers = displayTrip.adults + displayTrip.children
+  const totalBudget = displayTrip.budgetTargetTotal || getBudgetPerPersonDay(displayTrip.currency, displayTrip.budget) * travellers * displayTrip.days.length
+  const estimatedTripCost = displayTrip.days.reduce((sum, item) => sum + getDayEstimate(item), 0)
+  const remainingBudget = totalBudget - estimatedTripCost
+  const restaurantBudgetChange = restaurantCandidate ? restaurantCandidate.option.estimatedCost - (restaurantCandidate.activity.estimatedCost || 0) : 0
   const saveTrip = async (activeSession = session) => {
     if (trip.saved && !saveActivitiesPending) return
     if (!activeSession) {
@@ -278,8 +420,9 @@ export function ItineraryResultsPage({ tripId }) {
         createdAt: trip.createdAt,
       })
       setActiveDay(0)
+      setAiModifyFailed(false)
       setNotice('AI preview ready. Your original itinerary is unchanged until you apply it.')
-    } catch (error) { setNotice(error.message || 'The itinerary could not be modified. Please try again.') }
+    } catch (error) { setAiModifyFailed(true); setNotice(error.message || 'The itinerary could not be modified. Please try again.') }
     finally { setIsPreviewing(false) }
   }
   const discardPreview = () => {
@@ -361,26 +504,55 @@ export function ItineraryResultsPage({ tripId }) {
     if (intent === 'modify') void previewChanges(null, authenticatedSession)
   }
   const persistActivityDays = (days, message) => {
-    updateTrip(trip.id, { days }, trip.saved ? userId : trip.ownerId || null)
-    setTrip({ ...trip, days })
+    const estimatedBudget = days.reduce((sum, item) => sum + getDayEstimate(item), 0)
+    const updatedTrip = { ...trip, days, estimatedBudget }
+    updateTrip(trip.id, updatedTrip, trip.saved ? userId : trip.ownerId || null)
+    setTrip(updatedTrip)
     setPreviewTrip(null)
     setNotice(message)
   }
+  const skipMeal = async (activity) => {
+    const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
+    const restoring = Boolean(activity.mealSkipped)
+    const estimate = activity.mealOptions?.length ? Number((activity.mealOptions.reduce((sum, option) => sum + option.estimatedCost, 0) / activity.mealOptions.length).toFixed(2)) : 0
+    const next = { ...activity, mealSkipped: !restoring, estimatedCost: restoring ? estimate : 0, selectedRestaurantId: null, place: null }
+    try {
+      const saved = userId && trip.saved ? await updateTripActivity(trip.id, next, sourceDay) : next
+      const days = trip.days.map((item, index) => index === activeDay ? { ...item, activities: item.activities.map((entry) => String(entry.id) === String(activity.id) ? { ...saved, ...next } : entry) } : item)
+      persistActivityDays(days, restoring ? 'Restaurant ideas restored for this meal slot.' : 'Meal slot skipped; no other activities were moved.')
+    } catch (error) { setNotice(error.message) }
+  }
+  const applyRestaurantSelection = async () => {
+    if (!restaurantCandidate) return
+    const { activity, option } = restaurantCandidate
+    const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
+    const next = { ...activity, title: option.name, description: option.description, location: option.address, place: { placeId: option.placeId, name: option.name, address: option.address, latitude: option.latitude, longitude: option.longitude }, placeVerification: 'verified', selectedRestaurantId: option.placeId, mealSkipped: false, estimatedCost: option.estimatedCost }
+    try {
+      const saved = userId && trip.saved ? await updateTripActivity(trip.id, next, sourceDay) : next
+      const days = trip.days.map((item, index) => index === activeDay ? { ...item, activities: item.activities.map((entry) => String(entry.id) === String(activity.id) ? { ...saved, ...next } : entry) } : item)
+      persistActivityDays(days, 'Restaurant selected. No other activities were rescheduled.')
+    } catch (error) { setNotice(`Restaurant selection could not be saved: ${error.message}`) }
+    finally { setRestaurantCandidate(null) }
+  }
   const addActivity = async (activity) => {
     const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
+    const { endTime, ...activityData } = activity
+    void endTime
     try {
       const saved = userId && trip.saved
-        ? await createTripActivity(trip.id, activity, sourceDay)
-        : { ...activity, id: `activity-${Date.now()}`, provenance: 'mock' }
-      const activities = [...sourceDay.activities, saved]
+        ? await createTripActivity(trip.id, activityData, sourceDay)
+        : { ...activityData, id: `activity-${Date.now()}`, provenance: 'user' }
+      const activities = [...sourceDay.activities, saved].sort((left, right) => activityStartMinutes(left) - activityStartMinutes(right))
       persistActivityDays(trip.days.map((item, index) => index === activeDay ? { ...item, activities } : item), 'Activity added to this day.')
       setDialog(null)
     } catch (error) { setNotice(error.message) }
   }
   const editActivity = async (activity) => {
     const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
+    const { endTime, ...activityData } = activity
+    void endTime
     try {
-      const changed = userId && trip.saved ? await updateTripActivity(trip.id, activity, sourceDay) : { ...activity }
+      const changed = userId && trip.saved ? await updateTripActivity(trip.id, activityData, sourceDay) : { ...activityData }
       const days = trip.days.map((item, dayIndex) => dayIndex === activeDay ? { ...item, activities: item.activities.map((entry) => String(entry.id) === String(activity.id) ? changed : entry) } : item)
       persistActivityDays(days, 'Activity updated.')
       setDialog(null)
@@ -397,10 +569,16 @@ export function ItineraryResultsPage({ tripId }) {
   }
   const moveActivity = async (index, direction) => {
     const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
-    const activities = [...sourceDay.activities]
+    const activities = [...sourceDay.activities].sort((left, right) => activityStartMinutes(left) - activityStartMinutes(right))
     const target = index + direction
     if (target < 0 || target >= activities.length) return
-    [activities[index], activities[target]] = [activities[target], activities[index]]
+    if (activities[index].mealSlot || activities[target].mealSlot) return
+    const previousStart = activities[index].startTime
+    ;[activities[index], activities[target]] = [activities[target], activities[index]]
+    if (previousStart && activities[target].startTime) {
+      activities[index].startTime = activities[target].startTime
+      activities[target].startTime = previousStart
+    }
     if (userId && trip.saved) {
       try {
         for (let position = 0; position < activities.length; position += 1) {
@@ -414,8 +592,48 @@ export function ItineraryResultsPage({ tripId }) {
     persistActivityDays(trip.days.map((item, dayIndex) => dayIndex === activeDay ? { ...item, activities } : item), 'Activity order updated.')
   }
 
-  return <><WorkspaceHeader /><main className="workspace-main itinerary-main"><div className="itinerary-breadcrumb">{session && <><a href="/dashboard">Dashboard</a><span>/</span><a href="/trips">My Trips</a><span>/</span></>}<span>{displayTrip.name}</span></div><section className="itinerary-hero"><TripImage trip={displayTrip} className="itinerary-hero-image" /><div className="itinerary-hero-shade" /><div className="itinerary-hero-content"><span className="itinerary-overline"><Icon name="pin" size={14} /> YOUR TRIP AT A GLANCE {trip.saved && <StatusBadge status={trip.status} />}{previewTrip && <span className="itinerary-preview-pill">AI PREVIEW</span>}</span><h1>{displayTrip.name}</h1><p>{displayTrip.destinations.join('  ·  ')}</p><div className="itinerary-overview-facts"><span><Icon name="calendar" size={16} />{formatDate(displayTrip.startDate)} — {formatDate(displayTrip.endDate)}</span><span><Icon name="people" size={16} />{displayTrip.adults + displayTrip.children} travellers</span><span><Icon name="wallet" size={16} />{displayTrip.budget[0].toUpperCase() + displayTrip.budget.slice(1)} · {formatMoney(displayTrip.estimatedBudget, displayTrip.currency)} total estimate</span></div><div className="itinerary-hero-actions"><button className="workspace-button workspace-button--light" type="button" onClick={() => saveTrip()} disabled={isSavingTrip || (trip.saved && !saveActivitiesPending)}><Icon name={trip.saved ? 'check' : 'plus'} size={16} />{isSavingTrip ? 'Saving trip…' : saveActivitiesPending ? 'Finish saving activities' : trip.saved ? 'Saved to My Trips' : 'Save My Trip'}</button>{session && trip.saved && trip.status === 'saved' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('confirmed')}>Confirm Trip</button>}{session && trip.saved && trip.status === 'confirmed' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('saved')}>Return to Saved</button>}<button className="itinerary-regenerate" type="button" onClick={regenerate}><Icon name="spark" size={16} /> Regenerate itinerary</button></div></div></section>{notice && <p className="itinerary-notice" role="status"><Icon name="check" size={15} />{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss message"><Icon name="close" size={14} /></button></p>}<div className="mock-disclosure itinerary-disclosure"><span className="disclosure-dot" /> Trip suggestions and costs are estimates. Place details are shown only when verified.</div>
-    <AiProviderStatus provider={displayTrip.aiProvider} /><section className="ai-modify-panel"><div><p className="eyebrow">MAKE IT YOURS</p><h2>Ask AI to Modify Your Itinerary</h2><p>Describe how you would like AI to adjust your trip. You can change activities, replace places, or reorganise your daily schedule.</p></div><form onSubmit={previewChanges}><label htmlFor="ai-trip-instructions">Ask AI to Modify Your Itinerary</label><textarea id="ai-trip-instructions" value={aiInstructions} onChange={(event) => setAiInstructions(event.target.value)} placeholder="e.g. Replace the afternoon activities on Day 2 with more local food experiences." maxLength={2000} disabled={isPreviewing || isApplying || Boolean(previewTrip)} /><div className="ai-modify-actions">{previewTrip ? <><button className="ai-secondary-button" type="button" onClick={discardPreview} disabled={isApplying}>Discard preview</button><button className="ai-primary-button" type="button" onClick={applyPreview} disabled={isApplying}>{isApplying ? 'Applying…' : 'Apply changes'}</button></> : <button className="ai-primary-button" type="submit" disabled={isPreviewing || !aiInstructions.trim()}>{isPreviewing ? 'Preparing preview…' : 'Preview changes'}</button>}</div>{!userId && <p className="ai-auth-hint">Sign in or register to preview AI changes. Your current itinerary stays available.</p>}</form></section>
-    <section className="itinerary-day-navigation"><div><p className="eyebrow">YOUR DAYS, YOUR WAY</p><h2>A plan with <em>room to roam.</em></h2></div><div className="day-tabs" role="tablist" aria-label="Choose itinerary day">{displayTrip.days.map((item, index) => <button key={item.dayNumber} type="button" role="tab" aria-selected={activeDay === index} className={activeDay === index ? 'active' : ''} onClick={() => setActiveDay(index)}><strong>Day {item.dayNumber}</strong><small>{formatDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' })}</small></button>)}</div></section>
-    <div className="itinerary-content-grid"><section className="day-plan-panel" role="tabpanel"><div className="day-plan-heading"><div><span className="eyebrow">DAY {day.dayNumber} · {formatDate(day.date, { weekday: 'long', month: 'long', day: 'numeric' })}</span><h2>{day.destination.split(',')[0]} <em>at your pace.</em></h2></div><button type="button" className="add-activity-button" onClick={() => startManualEdit()}><Icon name="plus" size={15} /> Add activity</button></div><div className="activity-list">{day.activities.length ? day.activities.map((activity, index) => <article className="itinerary-activity-card" key={activity.id}><div className="activity-order-controls"><><button type="button" disabled={index === 0} onClick={() => moveActivity(index, -1)} aria-label={`Move ${activity.title} earlier`}><Icon name="up" size={15} /></button><span>{String(index + 1).padStart(2, '0')}</span><button type="button" disabled={index === day.activities.length - 1} onClick={() => moveActivity(index, 1)} aria-label={`Move ${activity.title} later`}><Icon name="down" size={15} /></button></></div><div className="activity-picture"><img src={activity.image} alt="" loading="lazy" /><span>{activity.category}</span></div><div className="activity-details"><div className="activity-title-row"><h3>{activity.title}</h3><div className="activity-edit-actions"><button type="button" onClick={() => startManualEdit(activity, index)} aria-label={`Edit ${activity.title}`} title="Edit"><Icon name="edit" size={15} /></button><button type="button" onClick={() => startManualDelete(activity, index)} aria-label={`Delete ${activity.title}`} title="Delete"><Icon name="trash" size={15} /></button></div></div><p>{activity.description}</p><span className="activity-location"><Icon name="pin" size={13} />{activity.location}</span><div className="activity-facts"><span><Icon name="clock" size={14} />About {activity.durationMinutes} min</span><span><Icon name="wallet" size={14} />~{formatMoney(activity.estimatedCost, displayTrip.currency)}</span></div>{activity.transportAfter && <div className="activity-transport"><Icon name={activity.transportAfter.mode === 'Walk' ? 'walk' : activity.transportAfter.mode === 'Local transit' ? 'train' : 'car'} size={15} /><span>Next stop: {activity.transportAfter.mode} · {activity.transportAfter.duration}</span><strong>~{formatMoney(activity.transportAfter.estimatedCost, displayTrip.currency)}</strong></div>}</div></article>) : <EmptyState title="A little space in the day" description="Add an activity idea whenever something catches your eye." actionLabel="Add an activity" onAction={() => startManualEdit()} icon="spark" />}</div></section><aside className="itinerary-side-column"><MapPlaceholder day={day} mapProvider={displayTrip.mapProvider} /><section className="day-budget-card"><div><span className="eyebrow">A LOOSE SPENDING GUIDE</span><h2>Today’s <em>estimate.</em></h2></div><strong>{formatMoney(getDayEstimate(day), displayTrip.currency)}</strong><div className="budget-meter"><span style={{ width: `${Math.min(100, displayTrip.budgetPerPersonDay ? (getDayEstimate(day) / (displayTrip.budgetPerPersonDay * (displayTrip.adults + displayTrip.children))) * 100 : 0)}%` }} /></div><p>Activity and local transport ideas for {displayTrip.adults + displayTrip.children} travellers. Sample only, not a quote.</p><div className="budget-total-line"><span>Whole trip planning range</span><strong>{formatMoney(displayTrip.estimatedBudget, displayTrip.currency)}</strong></div></section><section className="itinerary-side-note"><Icon name="spark" size={17} /><p><strong>Leave a little breathing room.</strong> This plan is a starting point. Opening hours, travel times, and costs can change.</p></section></aside></div><div className="itinerary-bottom-actions"><a href={`/planner?edit=${trip.id}&step=review`} onClick={(event) => { event.preventDefault(); navigateTo(`/planner?edit=${trip.id}&step=review`) }}><Icon name="left" size={15} /> Back to Review</a></div></main>{dialog && <ActivityDialog activity={dialog.activity} currency={trip.currency} onClose={() => setDialog(null)} onSave={dialog.mode === 'add' ? addActivity : editActivity} />}{deleteActivityId && <div className="dialog-backdrop"><section className="confirm-dialog" role="alertdialog" aria-modal="true"><span className="dialog-icon"><Icon name="trash" size={20} /></span><p className="eyebrow">A QUICK CHECK</p><h2>Remove this activity?</h2><p>This activity will be removed from Day {day.dayNumber}.</p><div className="dialog-actions"><button type="button" onClick={() => setDeleteActivityId(null)}>Keep it</button><button type="button" onClick={removeActivity}>Remove activity</button></div></section></div>}{authIntent && <GuestAuthModal title={authIntent === 'save' ? 'Sign in to save this trip' : 'Sign in to modify your itinerary'} onClose={() => setAuthIntent(null)} onAuthenticated={completeGuestAuthentication} />}{statusCandidate && <StatusConfirmDialog trip={trip} nextStatus={statusCandidate} onCancel={() => setStatusCandidate(null)} onConfirm={changeStatus} />}</>
+  return (
+    <>
+      <WorkspaceHeader />
+      <main className="workspace-main itinerary-main">
+        <div className="itinerary-breadcrumb">{session && <><a href="/dashboard">Dashboard</a><span>/</span><a href="/trips">My Trips</a><span>/</span></>}<span>{displayTrip.name}</span></div>
+        <section className="itinerary-hero">
+          <TripImage trip={displayTrip} className="itinerary-hero-image" /><div className="itinerary-hero-shade" />
+          <div className="itinerary-hero-content">
+            <span className="itinerary-overline"><Icon name="pin" size={14} /> YOUR TRIP AT A GLANCE {trip.saved && <StatusBadge status={trip.status} />}{previewTrip && <span className="itinerary-preview-pill">AI PREVIEW</span>}</span>
+            <h1>{displayTrip.name}</h1><p>{displayTrip.destinations.join('  ·  ')}</p>
+            <div className="itinerary-overview-facts">
+              <span><Icon name="calendar" size={16} />{formatDate(displayTrip.startDate)} — {formatDate(displayTrip.endDate)}</span><span><Icon name="clock" size={16} />{displayTrip.days.length} days</span><span><Icon name="people" size={16} />{travellers} travellers</span><span><Icon name="wallet" size={16} />{displayTrip.budget[0].toUpperCase() + displayTrip.budget.slice(1)} budget style</span>
+              {displayTrip.preferredTransport && <span>Preferred transport: {displayTrip.preferredTransport}</span>}
+            </div>
+            <div className="itinerary-hero-actions"><button className="workspace-button workspace-button--light" type="button" onClick={() => saveTrip()} disabled={isSavingTrip || (trip.saved && !saveActivitiesPending)}><Icon name={trip.saved ? 'check' : 'plus'} size={16} />{isSavingTrip ? 'Saving trip…' : saveActivitiesPending ? 'Finish saving activities' : trip.saved ? 'Saved to My Trips' : 'Save My Trip'}</button>{session && trip.saved && trip.status === 'saved' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('confirmed')}>Confirm Trip</button>}{session && trip.saved && trip.status === 'confirmed' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('saved')}>Return to Saved</button>}<button className="itinerary-regenerate" type="button" onClick={regenerate}><Icon name="spark" size={16} /> Regenerate itinerary</button></div>
+          </div>
+        </section>
+        {notice && <p className="itinerary-notice" role="status"><Icon name="check" size={15} />{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss message"><Icon name="close" size={14} /></button></p>}
+        <div className="mock-disclosure itinerary-disclosure"><span className="disclosure-dot" /> Place details appear only when verified. Activity costs, restaurant prices and travel durations are estimates.</div>
+        <AiProviderStatus provider={displayTrip.aiProvider} />
+        <section className="ai-modify-panel"><div><p className="eyebrow">MAKE IT YOURS</p><h2>Ask AI to Modify Your Itinerary</h2><p>Describe how you would like AI to adjust your trip. You can change activities, replace places, or reorganise your daily schedule.</p></div><form onSubmit={previewChanges}><label htmlFor="ai-trip-instructions">Ask AI to Modify Your Itinerary</label><textarea id="ai-trip-instructions" value={aiInstructions} onChange={(event) => setAiInstructions(event.target.value)} placeholder="e.g. Replace the afternoon activities on Day 2 with more local food experiences." maxLength={2000} disabled={isPreviewing || isApplying || Boolean(previewTrip)} /><div className="ai-modify-actions">{previewTrip ? <><button className="ai-secondary-button" type="button" onClick={discardPreview} disabled={isApplying}>Discard preview</button><button className="ai-primary-button" type="button" onClick={applyPreview} disabled={isApplying}>{isApplying ? 'Applying…' : 'Apply changes'}</button></> : <button className="ai-primary-button" type="submit" disabled={isPreviewing || !aiInstructions.trim()}>{isPreviewing ? 'Preparing preview…' : aiModifyFailed ? 'Try again' : 'Preview changes'}</button>}</div>{!userId && <p className="ai-auth-hint">Sign in or register to preview AI changes. Your current itinerary stays available.</p>}</form></section>
+        <section className="itinerary-day-navigation"><div><p className="eyebrow">YOUR DAYS, YOUR WAY</p><h2>A plan with <em>room to roam.</em></h2></div><div className="day-tabs" role="tablist" aria-label="Choose itinerary day">{displayTrip.days.map((item,index)=><button key={item.dayNumber} type="button" role="tab" aria-selected={activeDay===index} className={activeDay===index?'active':''} onClick={()=>setActiveDay(index)}><strong>Day {item.dayNumber}</strong><small>{formatDate(item.date,{weekday:'short',month:'short',day:'numeric'})}</small></button>)}</div></section>
+        <div className="itinerary-content-grid">
+          <section className="day-plan-panel" role="tabpanel">
+            <div className="day-plan-heading"><div><span className="eyebrow">DAY {day.dayNumber} · {formatDate(day.date,{weekday:'long',month:'long',day:'numeric'})}</span><h2>{day.destination.split(',')[0]} <em>at your pace.</em></h2></div><button type="button" className="add-activity-button" onClick={()=>startManualEdit()}><Icon name="plus" size={15}/> Add activity</button></div>
+            <div className="activity-list">{chronologicalActivities.length ? chronologicalActivities.map((activity,index)=><TimelineActivityCard key={activity.id} activity={activity} index={index} count={chronologicalActivities.length} currency={displayTrip.currency} onMove={moveActivity} onEdit={startManualEdit} onDelete={startManualDelete} onSelectRestaurant={(meal,option)=>setRestaurantCandidate({activity:meal,option})} onSkipMeal={skipMeal}/>) : <EmptyState title="A little space in the day" description="Add an activity idea whenever something catches your eye." actionLabel="Add an activity" onAction={()=>startManualEdit()} icon="spark"/>}</div>
+            <div className="timeline-free-time"><span className="timeline-event-time">After {formatClock(Math.max(19 * 60 + 30, chronologicalActivities.reduce((latest, activity) => Math.max(latest, activityStartMinutes(activity) + (Number(activity.durationMinutes) || 0) + transportDurationMinutes(activity.transportAfter)), 0)))}</span><span>Free time · Rest or explore at your own pace</span></div>
+            <MapLibreDayMap key={day.dayNumber} day={day} mapProvider={displayTrip.mapProvider}/>
+          </section>
+          <aside className="itinerary-side-column">
+            <section className="day-budget-card itinerary-budget-card"><div><span className="eyebrow">TRIP SPENDING</span><h2>Your <em>budget view.</em></h2></div><div className="itinerary-budget-values"><div><span>Total budget</span><strong>{formatMoney(totalBudget,displayTrip.currency)}</strong></div><div><span>Estimated cost</span><strong>{formatMoney(estimatedTripCost,displayTrip.currency)}</strong></div><div><span>{remainingBudget>=0?'Remaining budget':'Over budget'}</span><strong className={remainingBudget<0?'budget-over':''}>{formatMoney(Math.abs(remainingBudget),displayTrip.currency)}</strong></div></div>{remainingBudget<0&&<p className="budget-warning" role="status">The current estimate is above the selected planning range. Consider skipping optional meals or activities.</p>}<div className="budget-total-line"><span>Day {day.dayNumber} estimate</span><strong>{formatMoney(getDayEstimate(day),displayTrip.currency)}</strong></div></section>
+            <section className="day-budget-card"><div><span className="eyebrow">TODAY’S PLAN</span><h2>Room to <em>explore.</em></h2></div><p>{day.activities.filter((activity)=>!activity.mealSlot).length} planned activities. Meal slots are optional; selecting a restaurant updates the estimate without moving other activities.</p></section>
+            <section className="itinerary-side-note"><Icon name="spark" size={17}/><p><strong>Leave a little breathing room.</strong> Opening hours, restaurant menus and prices can change. Route durations are estimates, not live directions.</p></section>
+          </aside>
+        </div>
+        <div className="itinerary-bottom-actions"><a href={`/planner?edit=${trip.id}&step=review`} onClick={(event)=>{event.preventDefault();navigateTo(`/planner?edit=${trip.id}&step=review`)}}><Icon name="left" size={15}/> Back to Review</a></div>
+      </main>
+      {dialog&&<ActivityDialog activity={dialog.activity} day={trip.days[Math.min(activeDay,trip.days.length-1)]} existingActivities={trip.days[Math.min(activeDay,trip.days.length-1)].activities} currency={trip.currency} onClose={()=>setDialog(null)} onSave={dialog.mode==='add'?addActivity:editActivity}/>}
+      {deleteActivityId&&<div className="dialog-backdrop"><section className="confirm-dialog" role="alertdialog" aria-modal="true"><span className="dialog-icon"><Icon name="trash" size={20}/></span><p className="eyebrow">A QUICK CHECK</p><h2>Remove this activity?</h2><p>This activity will be removed from Day {day.dayNumber}.</p><div className="dialog-actions"><button type="button" onClick={()=>setDeleteActivityId(null)}>Keep it</button><button type="button" onClick={removeActivity}>Remove activity</button></div></section></div>}
+      {restaurantCandidate&&<div className="dialog-backdrop"><section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="restaurant-confirm-title"><span className="dialog-icon"><Icon name="pin" size={20}/></span><p className="eyebrow">REVIEW THE CHANGE</p><h2 id="restaurant-confirm-title">Add {restaurantCandidate.option.name}?</h2><p>Estimated cost: {formatMoney(restaurantCandidate.option.estimatedCost,trip.currency)} · budget change {restaurantBudgetChange>=0?'+':''}{formatMoney(restaurantBudgetChange,trip.currency)}{restaurantCandidate.option.distanceKm!==null?` · about ${restaurantCandidate.option.distanceKm} km straight-line from a planned stop`:''}. This updates the meal slot and estimate. No other activities will be rescheduled because live route timing is unavailable.</p><div className="dialog-actions"><button type="button" onClick={()=>setRestaurantCandidate(null)}>Keep current plan</button><button type="button" onClick={applyRestaurantSelection}>Apply restaurant</button></div></section></div>}
+      {authIntent&&<GuestAuthModal title={authIntent==='save'?'Sign in to save this trip':'Sign in to modify your itinerary'} onClose={()=>setAuthIntent(null)} onAuthenticated={completeGuestAuthentication}/>}
+      {statusCandidate&&<StatusConfirmDialog trip={trip} nextStatus={statusCandidate} onCancel={()=>setStatusCandidate(null)} onConfirm={changeStatus}/>}
+    </>
+  )
 }

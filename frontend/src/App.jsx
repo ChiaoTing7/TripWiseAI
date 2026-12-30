@@ -78,6 +78,7 @@ function Destinations() {
   const [isGenerating, setIsGenerating] = useState(false)
   const [generatingDestination, setGeneratingDestination] = useState(null)
   const [error, setError] = useState('')
+  const [failedDestination, setFailedDestination] = useState(null)
   const [authDestination, setAuthDestination] = useState(null)
 
   const generateRecommendation = async (destination, activeSession = getSession()) => {
@@ -88,6 +89,7 @@ function Destinations() {
     setIsGenerating(true)
     setGeneratingDestination(destination)
     setError('')
+    setFailedDestination(null)
     const start = new Date()
     start.setDate(start.getDate() + 1)
     const end = new Date(start)
@@ -106,13 +108,14 @@ function Destinations() {
       navigateTo(`/itinerary/${trip.id}`)
     } catch (requestError) {
       setError(requestError.message || 'We could not generate that itinerary. Please try again.')
+      setFailedDestination(destination)
     } finally {
       setIsGenerating(false)
       setGeneratingDestination(null)
     }
   }
 
-  return <section className="section destinations-section" id="destinations"><div className="section-heading section-heading--split"><div><p className="eyebrow">A WORLD OF POSSIBILITIES</p><h2>Where will your<br /><em>curiosity take you?</em></h2></div><div className="section-heading-aside"><p>From slow mornings in the mountains to one more bite before bed — start with a place that stays with you.</p><a className="text-link" href="#get-started">Find your somewhere <Icon name="arrow" size={17} /></a></div></div><div className="destinations-grid">{destinations.map((destination, index) => <DestinationCard key={destination.name} destination={destination} index={index} onSelect={(selected) => { if (!isGenerating) void generateRecommendation(selected) }} isGenerating={isGenerating} />)}</div>{isGenerating && generatingDestination && <p className="mock-disclosure" role="status">We’re shaping your {generatingDestination.suggestedDays}-day {generatingDestination.name} itinerary. This can take a moment.</p>}{error && <p className="mock-disclosure" role="alert">{error}</p>}<p className="mock-disclosure"><span className="disclosure-dot" /> Destination ideas shown are sample content. Details are not verified live.</p>{authDestination && <GuestAuthModal title="Sign in to keep planning" onClose={() => setAuthDestination(null)} onAuthenticated={async (authenticatedSession) => { const destination = authDestination; setAuthDestination(null); await generateRecommendation(destination, authenticatedSession) }} />}</section>
+  return <section className="section destinations-section" id="destinations"><div className="section-heading section-heading--split"><div><p className="eyebrow">A WORLD OF POSSIBILITIES</p><h2>Where will your<br /><em>curiosity take you?</em></h2></div><div className="section-heading-aside"><p>From slow mornings in the mountains to one more bite before bed — start with a place that stays with you.</p><a className="text-link" href="#get-started">Find your somewhere <Icon name="arrow" size={17} /></a></div></div><div className="destinations-grid">{destinations.map((destination, index) => <DestinationCard key={destination.name} destination={destination} index={index} onSelect={(selected) => { if (!isGenerating) void generateRecommendation(selected) }} isGenerating={isGenerating} />)}</div>{isGenerating && generatingDestination && <p className="mock-disclosure" role="status">We’re shaping your {generatingDestination.suggestedDays}-day {generatingDestination.name} itinerary. This can take a moment.</p>}{error && <p className="mock-disclosure" role="alert">{error} {failedDestination && <button type="button" onClick={() => void generateRecommendation(failedDestination)}>Try again</button>}</p>}<p className="mock-disclosure"><span className="disclosure-dot" /> Destination ideas shown are sample content. Details are not verified live.</p>{authDestination && <GuestAuthModal title="Sign in to keep planning" onClose={() => setAuthDestination(null)} onAuthenticated={async (authenticatedSession) => { const destination = authDestination; setAuthDestination(null); await generateRecommendation(destination, authenticatedSession) }} />}</section>
 }
 
 function HowItWorks() {

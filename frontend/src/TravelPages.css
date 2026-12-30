@@ -67,3 +67,64 @@
 .travel-stat-link { min-width: 0; display: flex; align-items: center; gap: 11px; color: inherit; text-decoration: none; }
 .travel-stat-link:hover strong, .travel-stat-link:focus-visible strong { color: #66866c; }
 .travel-stat-link:focus-visible { outline: 2px solid #78977d; outline-offset: 4px; }
+
+.maplibre-day-canvas { height: 330px; width: 100%; overflow: hidden; background: #e8eee7; }
+.maplibre-empty { min-height: 160px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 18px; background: #e8eee7; color: #607765; text-align: center; font-size: 12px; }
+.map-disclaimer { margin: 8px 0; color: #829083; font-size: 8px; line-height: 1.5; }
+.itinerary-activity-card { grid-template-columns: 27px 78px minmax(0,1fr); align-items: start; }
+.activity-picture { min-height: 82px; height: 82px; }
+.activity-time-label { display: block; margin: 2px 0 3px; color: #758c7b; font-size: 8px; font-weight: 700; letter-spacing: .04em; }
+.timeline-travel-segment { position: relative; display: flex; align-items: center; gap: 7px; min-height: 32px; margin-left: 37px; padding: 5px 9px; color: #66806d; font-size: 8px; }
+.timeline-travel-line { position: absolute; top: -9px; bottom: -8px; left: -19px; border-left: 1px dashed #a7b9a7; }
+.timeline-travel-segment small { margin-left: auto; color: #89968b; }
+.meal-recommendations { display: grid; gap: 7px; margin-top: 11px; }
+.meal-recommendations-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px; color: #526f59; font-size: 9px; }
+.meal-recommendations-heading span { color: #89958a; font-size: 8px; }
+.meal-option-card { display: grid; grid-template-columns: 48px minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 6px; border: 1px solid #e4e9e0; background: #fff; }
+.meal-option-image { width: 48px; height: 45px; overflow: hidden; background: #e6ece4; }
+.meal-option-image img { width: 100%; height: 100%; object-fit: cover; }
+.meal-option-copy { display: grid; gap: 3px; min-width: 0; }
+.meal-option-copy strong { color: var(--ocean); font-size: 9px; }
+.meal-option-copy span { overflow: hidden; color: #7b897e; font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
+.meal-option-copy small { color: #718276; font-size: 7px; }
+.meal-option-card button, .meal-skip-button { min-height: 27px; padding: 0 8px; border: 1px solid #cad8c8; background: #edf3eb; color: #55725b; font-size: 8px; font-weight: 700; cursor: pointer; }
+.meal-skip-button { margin-top: 8px; }
+.itinerary-budget-values { display: grid; gap: 9px; margin-top: 13px; }
+.itinerary-budget-values > div { display: flex; justify-content: space-between; gap: 8px; color: #758477; font-size: 9px; }
+.itinerary-budget-values strong { color: #426b50; font-size: 11px; }
+.itinerary-budget-values .budget-over, .budget-warning { color: #aa5c43; }
+.budget-warning { margin: 9px 0; font-size: 9px; line-height: 1.5; }
+.itinerary-budget-card .budget-total-line { margin-top: 13px; }
+.activity-list { gap: 8px; }
+.itinerary-activity-card { display: block; padding: 13px 14px; }
+.activity-picture, .activity-order-controls, .timeline-travel-line, .meal-option-image { display: none !important; }
+.activity-details > p { font-size: 10px; }
+.activity-title-row h3 { font-size: 15px; }
+.activity-time-label { font-size: 10px; }
+.activity-location, .activity-facts { font-size: 9px; }
+.activity-edit-actions { gap: 4px; }
+.activity-edit-actions button { width: 28px; height: 28px; border: 1px solid #e0e6de; }
+.activity-edit-actions button:disabled { opacity: .35; cursor: default; }
+.timeline-travel-segment { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 7px 11px; background: #f1f4ee; color: #5f7967; font-size: 9px; }
+.timeline-travel-segment small { color: #859287; font-size: 8px; }
+.timeline-event-time { flex: none; color: #66816d; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.timeline-free-time { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #f6f6f0; color: #7c897e; font-size: 9px; }
+.place-verification-badge { display: inline-flex; align-items: center; margin: 2px 0 7px; padding: 3px 6px; border-radius: 999px; font-size: 8px; font-weight: 700; line-height: 1.2; }
+.place-verification-badge--verified { background: #e7f0e5; color: #456b4c; }
+.place-verification-badge--unverified { background: #f5eee0; color: #876a36; }
+.meal-option-copy .place-verification-badge { margin: 0 0 0 4px; vertical-align: middle; }
+.activity-conflict-warning { margin-top: 13px; padding: 12px; border: 1px solid #d98478; background: #fff0ee; color: #943f36; font-size: 10px; line-height: 1.5; }
+.activity-conflict-warning ul { margin: 7px 0; padding-left: 19px; }
+.activity-conflict-warning p { margin: 5px 0 10px; }
+.activity-conflict-warning button { min-height: 36px; padding: 0 13px; border: 1px solid #a94f45; background: #a94f45; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.activity-conflict-warning button:hover { background: #8f4037; }
+.activity-form-error { margin: 10px 0 0; color: #a94f45; font-size: 10px; }
+.meal-option-card { grid-template-columns: minmax(0,1fr) auto; }
+.meal-option-copy span { white-space: normal; }
+@media (max-width: 560px) {
+  .itinerary-activity-card { padding: 10px; }
+  .meal-option-card { grid-template-columns: minmax(0,1fr); }
+  .meal-option-card button { justify-self: start; }
+  .maplibre-day-canvas { height: 270px; }
+  .timeline-travel-segment { flex-wrap: wrap; }
+}
