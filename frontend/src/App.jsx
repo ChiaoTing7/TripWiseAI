@@ -2,16 +2,18 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import TripPlanner from './TripPlanner.jsx'
 import { DashboardPage, ItineraryResultsPage, MyTripsPage } from './TravelPages.jsx'
-import AuthPage from './AuthPages.jsx'
+import AuthPage, { GuestAuthModal } from './AuthPages.jsx'
 import { getSession, signOut } from './authStore.js'
 import { onAuthExpired } from './apiClient.js'
-import { getTripById } from './tripStore.js'
+import { getTripById, getTrips, storeUnsavedTrip } from './tripStore.js'
+import { generateAiItinerary } from './tripApi.js'
+import { navigateTo } from './navigation.js'
 
 const destinations = [
-  { name: 'Japan', place: 'East Asia', description: 'Quiet temples, neon nights, and a world of little discoveries.', image: 'https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=1000&q=85', alt: 'Traditional Japanese street with a pagoda in the distance', days: '10–14 days', icon: '✳' },
-  { name: 'Switzerland', place: 'Central Europe', description: 'Alpine air, lakeside towns, and views worth slowing down for.', image: 'https://images.unsplash.com/photo-1531366936337-7c912a4589a7?auto=format&fit=crop&w=1000&q=85', alt: 'Swiss mountain peaks above a peaceful alpine landscape', days: '7–10 days', icon: '⌁' },
-  { name: 'Italy', place: 'Southern Europe', description: 'Long lunches, layered history, and beautiful detours.', image: 'https://images.unsplash.com/photo-1516483638261-f4dbaf036963?auto=format&fit=crop&w=1000&q=85', alt: 'Colourful coastal village on the Italian Riviera', days: '8–12 days', icon: '◉' },
-  { name: 'Thailand', place: 'Southeast Asia', description: 'Tropical mornings, vibrant street food, and warm welcomes.', image: 'https://images.unsplash.com/photo-1508009603885-50cf7c579365?auto=format&fit=crop&w=1000&q=85', alt: 'Temple rooftops and cityscape in Thailand at sunset', days: '9–14 days', icon: '✺' },
+  { name: 'Japan', place: 'East Asia', description: 'Quiet temples, neon nights, and a world of little discoveries.', image: 'https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=1000&q=85', alt: 'Traditional Japanese street with a pagoda in the distance', days: '10–14 days', suggestedDays: 12, interests: ['Culture', 'Food', 'History'], icon: '✳' },
+  { name: 'Switzerland', place: 'Central Europe', description: 'Alpine air, lakeside towns, and views worth slowing down for.', image: 'https://images.unsplash.com/photo-1531366936337-7c912a4589a7?auto=format&fit=crop&w=1000&q=85', alt: 'Swiss mountain peaks above a peaceful alpine landscape', days: '7–10 days', suggestedDays: 8, interests: ['Nature', 'Adventure', 'Relaxation'], icon: '⌁' },
+  { name: 'Italy', place: 'Southern Europe', description: 'Long lunches, layered history, and beautiful detours.', image: 'https://images.unsplash.com/photo-1516483638261-f4dbaf036963?auto=format&fit=crop&w=1000&q=85', alt: 'Colourful coastal village on the Italian Riviera', days: '8–12 days', suggestedDays: 10, interests: ['Food', 'Culture', 'History'], icon: '◉' },
+  { name: 'Thailand', place: 'Southeast Asia', description: 'Tropical mornings, vibrant street food, and warm welcomes.', image: 'https://images.unsplash.com/photo-1508009603885-50cf7c579365?auto=format&fit=crop&w=1000&q=85', alt: 'Temple rooftops and cityscape in Thailand at sunset', days: '9–14 days', suggestedDays: 11, interests: ['Food', 'Culture', 'Relaxation'], icon: '✺' },
 ]
 
 const steps = [
@@ -68,12 +70,49 @@ function Hero() {
   return <section className="hero-section"><div className="hero-copy"><p className="eyebrow hero-eyebrow"><span className="eyebrow-line" /> YOUR TRIP, YOUR WAY</p><h1>See more.<br /><em>Wander well.</em></h1><p className="hero-description">Thoughtful travel plans, made around the way you like to explore. Tell us what moves you — we’ll help you find your way there.</p><div className="hero-actions"><ButtonLink href="/planner">Start planning <Icon name="arrow" size={18} /></ButtonLink><ButtonLink href="#destinations" variant="quiet">Explore destinations <Icon name="arrow" size={17} /></ButtonLink></div><div className="hero-footnote"><span className="footnote-spark">✳</span> Your next favourite place is closer than you think.</div></div><div className="hero-visual"><div className="hero-photo-wrap"><img className="hero-photo" src="https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?auto=format&fit=crop&w=1800&q=90" alt="Sunlit mountain lake and winding trail in the Swiss Alps" fetchPriority="high" /><div className="hero-photo-shade" /><div className="photo-caption"><span className="caption-pin"><Icon name="pin" size={16} /></span><span><strong>Lake Oeschinen</strong><small>Bernese Oberland, Switzerland</small></span></div><span className="photo-index">01 <i /> 04</span></div><TripPreview /><div className="hero-sun" aria-hidden="true" /></div></section>
 }
 
-function DestinationCard({ destination, index }) {
-  return <a className="destination-card" href="/planner" aria-label={`Explore ${destination.name} trip ideas`}><img src={destination.image} alt={destination.alt} loading="lazy" /><span className="destination-shade" /><span className="destination-icon" aria-hidden="true">{destination.icon}</span><span className="destination-content"><span className="destination-place">{destination.place}</span><span className="destination-title-row"><strong>{destination.name}</strong><span className="destination-arrow"><Icon name="arrow" size={18} /></span></span><span className="destination-description">{destination.description}</span><span className="destination-days"><Icon name="clock" size={14} /> {destination.days}</span></span><span className="destination-number">0{index + 1}</span></a>
+function DestinationCard({ destination, index, onSelect, isGenerating }) {
+  return <a className="destination-card" href="/planner" aria-label={`Generate a ${destination.suggestedDays}-day ${destination.name} itinerary`} aria-busy={isGenerating} onClick={(event) => { event.preventDefault(); onSelect(destination) }}><img src={destination.image} alt={destination.alt} loading="lazy" /><span className="destination-shade" /><span className="destination-icon" aria-hidden="true">{destination.icon}</span><span className="destination-content"><span className="destination-place">{destination.place}</span><span className="destination-title-row"><strong>{destination.name}</strong><span className="destination-arrow"><Icon name="arrow" size={18} /></span></span><span className="destination-description">{destination.description}</span><span className="destination-days"><Icon name="clock" size={14} /> {isGenerating ? 'Planning your trip…' : destination.days}</span></span><span className="destination-number">0{index + 1}</span></a>
 }
 
 function Destinations() {
-  return <section className="section destinations-section" id="destinations"><div className="section-heading section-heading--split"><div><p className="eyebrow">A WORLD OF POSSIBILITIES</p><h2>Where will your<br /><em>curiosity take you?</em></h2></div><div className="section-heading-aside"><p>From slow mornings in the mountains to one more bite before bed — start with a place that stays with you.</p><a className="text-link" href="#get-started">Find your somewhere <Icon name="arrow" size={17} /></a></div></div><div className="destinations-grid">{destinations.map((destination, index) => <DestinationCard key={destination.name} destination={destination} index={index} />)}</div><p className="mock-disclosure"><span className="disclosure-dot" /> Destination ideas shown are sample content. Details are not verified live.</p></section>
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [generatingDestination, setGeneratingDestination] = useState(null)
+  const [error, setError] = useState('')
+  const [authDestination, setAuthDestination] = useState(null)
+
+  const generateRecommendation = async (destination, activeSession = getSession()) => {
+    if (!activeSession && getTrips().some((trip) => !trip.saved)) {
+      setAuthDestination(destination)
+      return
+    }
+    setIsGenerating(true)
+    setGeneratingDestination(destination)
+    setError('')
+    const start = new Date()
+    start.setDate(start.getDate() + 1)
+    const end = new Date(start)
+    end.setDate(end.getDate() + destination.suggestedDays - 1)
+    const toDateString = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+    try {
+      const itinerary = await generateAiItinerary({
+        destination: destination.name,
+        startDate: toDateString(start),
+        endDate: toDateString(end),
+        currency: 'MYR',
+        budgetLevel: 'moderate',
+        preferences: { adults: 2, children: 0, interests: destination.interests, pace: 'balanced' },
+      })
+      const trip = storeUnsavedTrip(itinerary, activeSession?.userId)
+      navigateTo(`/itinerary/${trip.id}`)
+    } catch (requestError) {
+      setError(requestError.message || 'We could not generate that itinerary. Please try again.')
+    } finally {
+      setIsGenerating(false)
+      setGeneratingDestination(null)
+    }
+  }
+
+  return <section className="section destinations-section" id="destinations"><div className="section-heading section-heading--split"><div><p className="eyebrow">A WORLD OF POSSIBILITIES</p><h2>Where will your<br /><em>curiosity take you?</em></h2></div><div className="section-heading-aside"><p>From slow mornings in the mountains to one more bite before bed — start with a place that stays with you.</p><a className="text-link" href="#get-started">Find your somewhere <Icon name="arrow" size={17} /></a></div></div><div className="destinations-grid">{destinations.map((destination, index) => <DestinationCard key={destination.name} destination={destination} index={index} onSelect={(selected) => { if (!isGenerating) void generateRecommendation(selected) }} isGenerating={isGenerating} />)}</div>{isGenerating && generatingDestination && <p className="mock-disclosure" role="status">We’re shaping your {generatingDestination.suggestedDays}-day {generatingDestination.name} itinerary. This can take a moment.</p>}{error && <p className="mock-disclosure" role="alert">{error}</p>}<p className="mock-disclosure"><span className="disclosure-dot" /> Destination ideas shown are sample content. Details are not verified live.</p>{authDestination && <GuestAuthModal title="Sign in to keep planning" onClose={() => setAuthDestination(null)} onAuthenticated={async (authenticatedSession) => { const destination = authDestination; setAuthDestination(null); await generateRecommendation(destination, authenticatedSession) }} />}</section>
 }
 
 function HowItWorks() {
@@ -132,6 +171,7 @@ function UnsavedTripExitGuard({ tripId }) {
       if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download') || !hasUnsavedTrip()) return
       const destination = new URL(anchor.href, window.location.href)
       if (destination.pathname === window.location.pathname && destination.search === window.location.search) return
+      if (destination.pathname === '/planner' && new URLSearchParams(destination.search).get('edit') === String(tripId)) return
       if (!window.confirm('Discard this unsaved trip and leave this page? Choose Cancel to stay.')) {
         event.preventDefault()
         return

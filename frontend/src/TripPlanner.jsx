@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { getSession } from './authStore.js'
-import { getTripById, storeUnsavedTrip } from './tripStore.js'
+import { getTripById, getTrips, storeUnsavedTrip, updateTrip } from './tripStore.js'
 import { generateAiItinerary, updateUserTrip } from './tripApi.js'
 import { GuestAuthModal } from './AuthPages.jsx'
 import { navigateTo } from './navigation.js'
@@ -198,10 +198,11 @@ function PlannerSidebar({ form, currentStep }) {
 }
 
 function TripPlanner() {
-  const [currentStep, setCurrentStep] = useState(0)
+  const plannerParams = new URLSearchParams(window.location.search)
+  const [currentStep, setCurrentStep] = useState(() => plannerParams.get('step') === 'review' ? steps.length - 1 : 0)
   const [session, setSession] = useState(() => getSession())
-  const editingId = new URLSearchParams(window.location.search).get('edit')
-  const existingTrip = editingId ? getTripById(editingId, session?.userId) : null
+  const editingId = plannerParams.get('edit')
+  const existingTrip = editingId ? getTripById(editingId, session?.userId) || getTripById(editingId) : null
   const [form, setForm] = useState(() => existingTrip ? {
     destinations: existingTrip.destinations,
     startDate: existingTrip.startDate,
@@ -233,9 +234,26 @@ function TripPlanner() {
   const goNext = () => { if (validate()) setCurrentStep((step) => Math.min(steps.length - 1, step + 1)) }
   const goBack = () => { setErrors({}); setCurrentStep((step) => Math.max(0, step - 1)) }
   const submitTrip = async (activeSession = session) => {
+    if (editingId && !activeSession) {
+      const trip = getTripById(editingId)
+      if (!trip || trip.saved) { setErrors({ submit: 'This trip is no longer available for guest editing.' }); return }
+      const updated = updateTrip(editingId, {
+        destinations: form.destinations,
+        startDate: form.startDate,
+        endDate: form.endDate,
+        adults: form.adults,
+        children: form.children,
+        budget: form.budget,
+        currency: form.currency,
+        interests: form.interests,
+        pace: form.pace,
+      })
+      navigateTo(`/itinerary/${updated.id}`)
+      return
+    }
     if (editingId && activeSession) {
       try {
-        const trip = getTripById(editingId, activeSession.userId)
+        const trip = getTripById(editingId, activeSession.userId) || getTripById(editingId)
         const updatedLocalTrip = {
           ...trip,
           destinations: form.destinations,
@@ -249,9 +267,18 @@ function TripPlanner() {
           pace: form.pace,
         }
         if (!trip) throw new Error('Trip details are not available. Return to My Trips and try again.')
+        if (!trip.saved) {
+          const updated = updateTrip(editingId, updatedLocalTrip, trip.ownerId || null)
+          navigateTo(`/itinerary/${updated.id}`)
+          return
+        }
         const updated = await updateUserTrip(activeSession.userId, updatedLocalTrip)
         navigateTo(`/itinerary/${updated.id}`)
       } catch (error) { setErrors({ submit: error.message }) }
+      return
+    }
+    if (!activeSession && getTrips().some((trip) => !trip.saved)) {
+      setAuthModalOpen(true)
       return
     }
     setIsGenerating(true)
@@ -273,10 +300,6 @@ function TripPlanner() {
       const trip = storeUnsavedTrip(generated, activeSession?.userId)
       navigateTo(`/itinerary/${trip.id}`)
     } catch (error) {
-      if (!activeSession && error.status === 429) {
-        setAuthModalOpen(true)
-        return
-      }
       setErrors({ submit: error.message || 'AI itinerary generation could not be completed.' })
     } finally {
       setIsGenerating(false)

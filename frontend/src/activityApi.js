@@ -36,6 +36,8 @@ export function activityToApi(activity, day) {
 export function activityFromApi(activity) {
   return {
     id: activity.id,
+    dayNumber: activity.dayNumber,
+    date: activity.date,
     title: activity.title,
     description: activity.description || '',
     category: activity.category || 'Explore',
@@ -61,6 +63,31 @@ function unwrapActivity(response) {
 export async function listTripActivities(tripId) {
   const response = await apiRequest(endpoint(tripId))
   return (response?.data?.activities || []).map(activityFromApi)
+}
+
+export async function saveItineraryActivities(tripId, days) {
+  const existing = await listTripActivities(tripId)
+  const created = []
+  const matchedIds = new Set()
+  for (const day of days || []) {
+    for (const activity of day.activities || []) {
+      const match = existing.find((item) => Number(item.dayNumber) === Number(day.dayNumber)
+        && !matchedIds.has(String(item.id))
+        && item.title.trim().toLowerCase() === activity.title.trim().toLowerCase())
+      if (match) {
+        matchedIds.add(String(match.id))
+        created.push({ dayNumber: day.dayNumber, activity: match })
+        continue
+      }
+      const stored = await createTripActivity(tripId, activity, day)
+      existing.push({ ...stored, dayNumber: day.dayNumber, date: day.date })
+      created.push({ dayNumber: day.dayNumber, activity: stored })
+    }
+  }
+  return (days || []).map((day) => ({
+    ...day,
+    activities: created.filter((entry) => Number(entry.dayNumber) === Number(day.dayNumber)).map((entry) => entry.activity),
+  }))
 }
 
 export function loadOrCreateTripActivities(tripId, days) {

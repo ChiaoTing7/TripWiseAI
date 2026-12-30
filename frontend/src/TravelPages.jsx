@@ -6,15 +6,15 @@ import {
   formatMoney,
   getDayEstimate,
   getDestinationImage,
+  deleteTrip,
   getTripById,
   getTrips,
-  deleteTrip,
   updateTrip,
 } from './tripStore.js'
 import { navigateTo } from './navigation.js'
 import './TravelPages.css'
 import { createUserTrip, deleteUserTrip, duplicateUserTrip, getUserTrip, listUserTrips, modifyAiItinerary, setUserTripStatus, updateUserTrip } from './tripApi.js'
-import { createTripActivity, deleteTripActivity, loadOrCreateTripActivities, updateTripActivity } from './activityApi.js'
+import { createTripActivity, deleteTripActivity, loadOrCreateTripActivities, saveItineraryActivities, updateTripActivity } from './activityApi.js'
 
 function Icon({ name, size = 18 }) {
   const attrs = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
@@ -95,7 +95,7 @@ export function DashboardPage() {
   const recent = [...savedTrips].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 3)
 
   return <><WorkspaceHeader active="dashboard" /><main className="workspace-main dashboard-main"><section className="dashboard-welcome"><div><p className="eyebrow">A LITTLE SPACE FOR YOUR NEXT SOMEWHERE</p><h1>Good to see you,<br /><em>{session?.name?.split(' ')[0] || 'traveller'}.</em></h1><p>Your next adventure is taking shape. Ready when you are.</p><a className="workspace-button" href="/planner"><Icon name="plus" size={16} /> Create a new trip</a></div><div className="dashboard-welcome-art"><img src="https://images.unsplash.com/photo-1470770841072-f978cf4d019e?auto=format&fit=crop&w=900&q=85" alt="A quiet alpine lake and mountain cabin at sunrise" /><span className="welcome-art-caption"><Icon name="pin" size={14} /> A GOOD PLACE TO BEGIN</span><span className="welcome-art-note">The world is<br /><em>still wonderfully wide.</em></span></div></section>
-    <section className="travel-stats" aria-label="Trips by status"><article><span className="stat-icon"><Icon name="compass" size={18} /></span><div><strong>{statusCounts.saved}</strong><span>Saved</span></div></article><article><span className="stat-icon stat-icon--orange"><Icon name="calendar" size={18} /></span><div><strong>{statusCounts.confirmed}</strong><span>Confirmed</span></div></article><article><span className="stat-icon stat-icon--blue"><Icon name="check" size={18} /></span><div><strong>{statusCounts.total}</strong><span>Total trips</span></div></article><a className="stat-see-all" href="/trips">See all trips <Icon name="arrow" size={16} /></a></section>
+    <section className="travel-stats" aria-label="Trips by status"><a className="travel-stat-link" href="/trips?status=saved"><span className="stat-icon"><Icon name="compass" size={18} /></span><div><strong>{statusCounts.saved}</strong><span>Saved</span></div></a><a className="travel-stat-link" href="/trips?status=confirmed"><span className="stat-icon stat-icon--orange"><Icon name="calendar" size={18} /></span><div><strong>{statusCounts.confirmed}</strong><span>Confirmed</span></div></a><a className="travel-stat-link" href="/trips?status=all"><span className="stat-icon stat-icon--blue"><Icon name="check" size={18} /></span><div><strong>{statusCounts.total}</strong><span>Total trips</span></div></a><a className="stat-see-all" href="/trips?status=all">See all trips <Icon name="arrow" size={16} /></a></section>
     <section className="dashboard-section"><div className="workspace-section-heading"><div><p className="eyebrow">WHAT’S ON THE HORIZON</p><h2>Coming up <em>next.</em></h2></div><a href="/trips?status=confirmed">All confirmed <Icon name="arrow" size={15} /></a></div>{upcoming.length ? <div className="dashboard-trip-grid">{upcoming.slice(0, 2).map((trip) => <MiniTripCard trip={trip} key={trip.id} />)}<a className="dashboard-inspire-card" href="/planner"><span>✳</span><strong>Something new<br />is calling.</strong><small>Make another plan</small><Icon name="arrow" size={18} /></a></div> : <EmptyState title="Your next trip is waiting" description="Start with a place you’ve been dreaming about, and build a plan around it." />}</section>
     <section className="dashboard-section recent-section"><div className="workspace-section-heading"><div><p className="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2>Recently <em>on your mind.</em></h2></div><a href="/trips">View all trips <Icon name="arrow" size={15} /></a></div>{recent.length ? <div className="recent-trip-list">{recent.map((trip) => <MiniTripCard compact trip={trip} key={trip.id} />)}</div> : <EmptyState title="No trips just yet" description="Your saved plans will show up here when you start planning." />}</section>
     <section className="dashboard-save-note"><span><Icon name="spark" size={17} /></span><p><strong>Your plans stay yours.</strong> Trips are saved in this browser only. Mock suggestions and costs aren’t verified live.</p><a href="/trips">Manage My Trips <Icon name="arrow" size={15} /></a></section>
@@ -198,6 +198,8 @@ export function ItineraryResultsPage({ tripId }) {
   const [deleteActivityId, setDeleteActivityId] = useState(null)
   const [notice, setNotice] = useState('')
   const [authIntent, setAuthIntent] = useState(null)
+  const [saveActivitiesPending, setSaveActivitiesPending] = useState(false)
+  const [isSavingTrip, setIsSavingTrip] = useState(false)
   const [statusCandidate, setStatusCandidate] = useState(null)
   useEffect(() => { tripRef.current = trip }, [trip])
   useEffect(() => {
@@ -222,21 +224,35 @@ export function ItineraryResultsPage({ tripId }) {
   const displayTrip = previewTrip || trip
   const day = displayTrip.days[Math.min(activeDay, displayTrip.days.length - 1)]
   const saveTrip = async (activeSession = session) => {
-    if (trip.saved) return
+    if (trip.saved && !saveActivitiesPending) return
     if (!activeSession) {
       setAuthIntent('save')
       return
     }
+    setIsSavingTrip(true)
+    setNotice('')
+    let tripRecordCreated = false
     try {
-      const saved = await createUserTrip(activeSession.userId, trip)
-      deleteTrip(trip.id)
-      if (String(saved.id) !== String(trip.id)) {
-        navigateTo(`/itinerary/${saved.id}`)
-        return
+      let saved = trip
+      if (!trip.saved) {
+        saved = await createUserTrip(activeSession.userId, { ...trip, status: 'saved', saved: true })
+        tripRecordCreated = true
+        saved.days = trip.days
+        setTrip(saved)
+        setSaveActivitiesPending(true)
       }
-      setTrip(saved)
-      setNotice('Trip saved to My Trips and your Dashboard.')
-    } catch (error) { setNotice(error.message) }
+      const days = await saveItineraryActivities(saved.id, trip.days || [])
+      const completeTrip = { ...saved, days, saved: true, status: 'saved' }
+      updateTrip(saved.id, completeTrip, activeSession.userId)
+      deleteTrip(trip.id, activeSession.userId)
+      deleteTrip(trip.id)
+      setTrip(completeTrip)
+      setSaveActivitiesPending(false)
+      navigateTo('/trips')
+    } catch (error) {
+      if (trip.saved || saveActivitiesPending || tripRecordCreated) setNotice(`The trip exists, but some activities could not be saved. Try again to finish saving: ${error.message}`)
+      else setNotice(`The trip could not be saved: ${error.message}`)
+    } finally { setIsSavingTrip(false) }
   }
   const changeStatus = async () => {
     try { const updated = await setUserTripStatus(session.userId, trip.id, statusCandidate); setTrip(updated); setNotice(`Trip status changed to ${updated.status}.`) }
@@ -271,13 +287,28 @@ export function ItineraryResultsPage({ tripId }) {
     setActiveDay(0)
     setNotice('AI preview discarded. Your original itinerary is unchanged.')
   }
+  const startManualEdit = (activity = null, index = null) => {
+    const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
+    const sourceActivity = activity
+      ? sourceDay.activities.find((item) => String(item.id) === String(activity.id)) || sourceDay.activities[index]
+      : null
+    setPreviewTrip(null)
+    setDialog({ mode: sourceActivity ? 'edit' : 'add', ...(sourceActivity ? { activity: sourceActivity } : {}) })
+  }
+  const startManualDelete = (activity, index) => {
+    const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
+    const sourceActivity = sourceDay.activities.find((item) => String(item.id) === String(activity.id)) || sourceDay.activities[index]
+    if (!sourceActivity) return
+    setPreviewTrip(null)
+    setDeleteActivityId(sourceActivity.id)
+  }
   const applyPreview = async () => {
     if (!previewTrip) return
     setIsApplying(true)
     setNotice('')
     try {
       if (!trip.saved) {
-        const updated = updateTrip(trip.id, { ...previewTrip, saved: false, status: trip.status }, userId)
+        const updated = updateTrip(trip.id, { ...previewTrip, saved: false, status: trip.status }, trip.ownerId || null)
         setTrip(updated || { ...previewTrip, saved: false, status: trip.status })
         setPreviewTrip(null)
         setNotice('AI changes applied to this unsaved trip in memory.')
@@ -330,56 +361,61 @@ export function ItineraryResultsPage({ tripId }) {
     if (intent === 'modify') void previewChanges(null, authenticatedSession)
   }
   const persistActivityDays = (days, message) => {
-    updateTrip(trip.id, { days }, userId)
+    updateTrip(trip.id, { days }, trip.saved ? userId : trip.ownerId || null)
     setTrip({ ...trip, days })
+    setPreviewTrip(null)
     setNotice(message)
   }
   const addActivity = async (activity) => {
+    const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
     try {
       const saved = userId && trip.saved
-        ? await createTripActivity(trip.id, activity, day)
+        ? await createTripActivity(trip.id, activity, sourceDay)
         : { ...activity, id: `activity-${Date.now()}`, provenance: 'mock' }
-      const activities = [...day.activities, saved]
+      const activities = [...sourceDay.activities, saved]
       persistActivityDays(trip.days.map((item, index) => index === activeDay ? { ...item, activities } : item), 'Activity added to this day.')
       setDialog(null)
     } catch (error) { setNotice(error.message) }
   }
   const editActivity = async (activity) => {
+    const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
     try {
-      const changed = userId && trip.saved ? await updateTripActivity(trip.id, activity, day) : { ...activity }
-      const days = trip.days.map((item, dayIndex) => dayIndex === activeDay ? { ...item, activities: item.activities.map((entry) => entry.id === activity.id ? changed : entry) } : item)
+      const changed = userId && trip.saved ? await updateTripActivity(trip.id, activity, sourceDay) : { ...activity }
+      const days = trip.days.map((item, dayIndex) => dayIndex === activeDay ? { ...item, activities: item.activities.map((entry) => String(entry.id) === String(activity.id) ? changed : entry) } : item)
       persistActivityDays(days, 'Activity updated.')
       setDialog(null)
     } catch (error) { setNotice(error.message) }
   }
   const removeActivity = async () => {
+    const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
     try {
       if (userId && trip.saved) await deleteTripActivity(trip.id, deleteActivityId)
-      const activities = day.activities.filter((item) => item.id !== deleteActivityId)
+      const activities = sourceDay.activities.filter((item) => String(item.id) !== String(deleteActivityId))
       persistActivityDays(trip.days.map((item, index) => index === activeDay ? { ...item, activities } : item), 'Activity removed from this day.')
     } catch (error) { setNotice(error.message) }
     finally { setDeleteActivityId(null) }
   }
   const moveActivity = async (index, direction) => {
-    const activities = [...day.activities]
+    const sourceDay = trip.days[Math.min(activeDay, trip.days.length - 1)]
+    const activities = [...sourceDay.activities]
     const target = index + direction
     if (target < 0 || target >= activities.length) return
     [activities[index], activities[target]] = [activities[target], activities[index]]
     if (userId && trip.saved) {
       try {
         for (let position = 0; position < activities.length; position += 1) {
-          await updateTripActivity(trip.id, { ...activities[position], sortOrder: 100000 + position }, day)
+          await updateTripActivity(trip.id, { ...activities[position], sortOrder: 100000 + position }, sourceDay)
         }
         for (let position = 0; position < activities.length; position += 1) {
-          activities[position] = await updateTripActivity(trip.id, { ...activities[position], sortOrder: position + 1 }, day)
+          activities[position] = await updateTripActivity(trip.id, { ...activities[position], sortOrder: position + 1 }, sourceDay)
         }
       } catch (error) { setNotice(error.message); return }
     }
     persistActivityDays(trip.days.map((item, dayIndex) => dayIndex === activeDay ? { ...item, activities } : item), 'Activity order updated.')
   }
 
-  return <><WorkspaceHeader /><main className="workspace-main itinerary-main"><div className="itinerary-breadcrumb">{session && <><a href="/dashboard">Dashboard</a><span>/</span><a href="/trips">My Trips</a><span>/</span></>}<span>{displayTrip.name}</span></div><section className="itinerary-hero"><TripImage trip={displayTrip} className="itinerary-hero-image" /><div className="itinerary-hero-shade" /><div className="itinerary-hero-content"><span className="itinerary-overline"><Icon name="pin" size={14} /> YOUR TRIP AT A GLANCE {trip.saved && <StatusBadge status={trip.status} />}{previewTrip && <span className="itinerary-preview-pill">AI PREVIEW</span>}</span><h1>{displayTrip.name}</h1><p>{displayTrip.destinations.join('  ·  ')}</p><div className="itinerary-overview-facts"><span><Icon name="calendar" size={16} />{formatDate(displayTrip.startDate)} — {formatDate(displayTrip.endDate)}</span><span><Icon name="people" size={16} />{displayTrip.adults + displayTrip.children} travellers</span><span><Icon name="wallet" size={16} />{displayTrip.budget[0].toUpperCase() + displayTrip.budget.slice(1)} · {formatMoney(displayTrip.estimatedBudget, displayTrip.currency)} total estimate</span></div>{!previewTrip && <div className="itinerary-hero-actions"><button className="workspace-button workspace-button--light" type="button" onClick={saveTrip}><Icon name={trip.saved ? 'check' : 'plus'} size={16} />{trip.saved ? 'Saved to My Trips' : 'Save My Trip'}</button>{session && trip.saved && trip.status === 'saved' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('confirmed')}>Confirm Trip</button>}{session && trip.saved && trip.status === 'confirmed' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('saved')}>Return to Saved</button>}<button className="itinerary-regenerate" type="button" onClick={regenerate}><Icon name="spark" size={16} /> Regenerate itinerary</button></div>}</div></section>{notice && <p className="itinerary-notice" role="status"><Icon name="check" size={15} />{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss message"><Icon name="close" size={14} /></button></p>}<div className="mock-disclosure itinerary-disclosure"><span className="disclosure-dot" /> Trip suggestions and costs are estimates. Place details are shown only when verified.</div>
-    <AiProviderStatus provider={displayTrip.aiProvider} /><section className="ai-modify-panel"><div><p className="eyebrow">MAKE IT YOURS</p><h2>Change your trip with <em>a little guidance.</em></h2><p>Ask for a different pace, more food stops, a lower budget, or any other trip-wide change.</p></div><form onSubmit={previewChanges}><label htmlFor="ai-trip-instructions">What would you like to change?</label><textarea id="ai-trip-instructions" value={aiInstructions} onChange={(event) => setAiInstructions(event.target.value)} placeholder="For example: Make the second day more relaxed and add local food experiences." maxLength={2000} disabled={isPreviewing || isApplying || Boolean(previewTrip)} /><div className="ai-modify-actions">{previewTrip ? <><button className="ai-secondary-button" type="button" onClick={discardPreview} disabled={isApplying}>Discard preview</button><button className="ai-primary-button" type="button" onClick={applyPreview} disabled={isApplying}>{isApplying ? 'Applying…' : 'Apply changes'}</button></> : <button className="ai-primary-button" type="submit" disabled={isPreviewing || !aiInstructions.trim()}>{isPreviewing ? 'Preparing preview…' : 'Preview changes'}</button>}</div>{!userId && <p className="ai-auth-hint">Sign in or register to preview AI changes. Your current itinerary stays available.</p>}</form></section>
+  return <><WorkspaceHeader /><main className="workspace-main itinerary-main"><div className="itinerary-breadcrumb">{session && <><a href="/dashboard">Dashboard</a><span>/</span><a href="/trips">My Trips</a><span>/</span></>}<span>{displayTrip.name}</span></div><section className="itinerary-hero"><TripImage trip={displayTrip} className="itinerary-hero-image" /><div className="itinerary-hero-shade" /><div className="itinerary-hero-content"><span className="itinerary-overline"><Icon name="pin" size={14} /> YOUR TRIP AT A GLANCE {trip.saved && <StatusBadge status={trip.status} />}{previewTrip && <span className="itinerary-preview-pill">AI PREVIEW</span>}</span><h1>{displayTrip.name}</h1><p>{displayTrip.destinations.join('  ·  ')}</p><div className="itinerary-overview-facts"><span><Icon name="calendar" size={16} />{formatDate(displayTrip.startDate)} — {formatDate(displayTrip.endDate)}</span><span><Icon name="people" size={16} />{displayTrip.adults + displayTrip.children} travellers</span><span><Icon name="wallet" size={16} />{displayTrip.budget[0].toUpperCase() + displayTrip.budget.slice(1)} · {formatMoney(displayTrip.estimatedBudget, displayTrip.currency)} total estimate</span></div><div className="itinerary-hero-actions"><button className="workspace-button workspace-button--light" type="button" onClick={() => saveTrip()} disabled={isSavingTrip || (trip.saved && !saveActivitiesPending)}><Icon name={trip.saved ? 'check' : 'plus'} size={16} />{isSavingTrip ? 'Saving trip…' : saveActivitiesPending ? 'Finish saving activities' : trip.saved ? 'Saved to My Trips' : 'Save My Trip'}</button>{session && trip.saved && trip.status === 'saved' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('confirmed')}>Confirm Trip</button>}{session && trip.saved && trip.status === 'confirmed' && <button className="itinerary-regenerate" type="button" onClick={() => setStatusCandidate('saved')}>Return to Saved</button>}<button className="itinerary-regenerate" type="button" onClick={regenerate}><Icon name="spark" size={16} /> Regenerate itinerary</button></div></div></section>{notice && <p className="itinerary-notice" role="status"><Icon name="check" size={15} />{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss message"><Icon name="close" size={14} /></button></p>}<div className="mock-disclosure itinerary-disclosure"><span className="disclosure-dot" /> Trip suggestions and costs are estimates. Place details are shown only when verified.</div>
+    <AiProviderStatus provider={displayTrip.aiProvider} /><section className="ai-modify-panel"><div><p className="eyebrow">MAKE IT YOURS</p><h2>Ask AI to Modify Your Itinerary</h2><p>Describe how you would like AI to adjust your trip. You can change activities, replace places, or reorganise your daily schedule.</p></div><form onSubmit={previewChanges}><label htmlFor="ai-trip-instructions">Ask AI to Modify Your Itinerary</label><textarea id="ai-trip-instructions" value={aiInstructions} onChange={(event) => setAiInstructions(event.target.value)} placeholder="e.g. Replace the afternoon activities on Day 2 with more local food experiences." maxLength={2000} disabled={isPreviewing || isApplying || Boolean(previewTrip)} /><div className="ai-modify-actions">{previewTrip ? <><button className="ai-secondary-button" type="button" onClick={discardPreview} disabled={isApplying}>Discard preview</button><button className="ai-primary-button" type="button" onClick={applyPreview} disabled={isApplying}>{isApplying ? 'Applying…' : 'Apply changes'}</button></> : <button className="ai-primary-button" type="submit" disabled={isPreviewing || !aiInstructions.trim()}>{isPreviewing ? 'Preparing preview…' : 'Preview changes'}</button>}</div>{!userId && <p className="ai-auth-hint">Sign in or register to preview AI changes. Your current itinerary stays available.</p>}</form></section>
     <section className="itinerary-day-navigation"><div><p className="eyebrow">YOUR DAYS, YOUR WAY</p><h2>A plan with <em>room to roam.</em></h2></div><div className="day-tabs" role="tablist" aria-label="Choose itinerary day">{displayTrip.days.map((item, index) => <button key={item.dayNumber} type="button" role="tab" aria-selected={activeDay === index} className={activeDay === index ? 'active' : ''} onClick={() => setActiveDay(index)}><strong>Day {item.dayNumber}</strong><small>{formatDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' })}</small></button>)}</div></section>
-    <div className="itinerary-content-grid"><section className="day-plan-panel" role="tabpanel"><div className="day-plan-heading"><div><span className="eyebrow">DAY {day.dayNumber} · {formatDate(day.date, { weekday: 'long', month: 'long', day: 'numeric' })}</span><h2>{day.destination.split(',')[0]} <em>at your pace.</em></h2></div>{!previewTrip && <button type="button" className="add-activity-button" onClick={() => setDialog({ mode: 'add' })}><Icon name="plus" size={15} /> Add activity</button>}</div><div className="activity-list">{day.activities.length ? day.activities.map((activity, index) => <article className="itinerary-activity-card" key={activity.id}><div className="activity-order-controls">{!previewTrip && <><button type="button" disabled={index === 0} onClick={() => moveActivity(index, -1)} aria-label={`Move ${activity.title} earlier`}><Icon name="up" size={15} /></button><span>{String(index + 1).padStart(2, '0')}</span><button type="button" disabled={index === day.activities.length - 1} onClick={() => moveActivity(index, 1)} aria-label={`Move ${activity.title} later`}><Icon name="down" size={15} /></button></>}{previewTrip && <span>{String(index + 1).padStart(2, '0')}</span>}</div><div className="activity-picture"><img src={activity.image} alt="" loading="lazy" /><span>{activity.category}</span></div><div className="activity-details"><div className="activity-title-row"><h3>{activity.title}</h3>{!previewTrip && <div className="activity-edit-actions"><button type="button" onClick={() => setDialog({ mode: 'edit', activity })} aria-label={`Edit ${activity.title}`} title="Edit"><Icon name="edit" size={15} /></button><button type="button" onClick={() => setDeleteActivityId(activity.id)} aria-label={`Delete ${activity.title}`} title="Delete"><Icon name="trash" size={15} /></button></div>}</div><p>{activity.description}</p><span className="activity-location"><Icon name="pin" size={13} />{activity.location}</span><div className="activity-facts"><span><Icon name="clock" size={14} />About {activity.durationMinutes} min</span><span><Icon name="wallet" size={14} />~{formatMoney(activity.estimatedCost, displayTrip.currency)}</span></div>{activity.transportAfter && <div className="activity-transport"><Icon name={activity.transportAfter.mode === 'Walk' ? 'walk' : activity.transportAfter.mode === 'Local transit' ? 'train' : 'car'} size={15} /><span>Next stop: {activity.transportAfter.mode} · {activity.transportAfter.duration}</span><strong>~{formatMoney(activity.transportAfter.estimatedCost, displayTrip.currency)}</strong></div>}</div></article>) : <EmptyState title="A little space in the day" description="Add an activity idea whenever something catches your eye." actionLabel="Add an activity" onAction={() => setDialog({ mode: 'add' })} icon="spark" />}</div></section><aside className="itinerary-side-column"><MapPlaceholder day={day} mapProvider={displayTrip.mapProvider} /><section className="day-budget-card"><div><span className="eyebrow">A LOOSE SPENDING GUIDE</span><h2>Today’s <em>estimate.</em></h2></div><strong>{formatMoney(getDayEstimate(day), displayTrip.currency)}</strong><div className="budget-meter"><span style={{ width: `${Math.min(100, displayTrip.budgetPerPersonDay ? (getDayEstimate(day) / (displayTrip.budgetPerPersonDay * (displayTrip.adults + displayTrip.children))) * 100 : 0)}%` }} /></div><p>Activity and local transport ideas for {displayTrip.adults + displayTrip.children} travellers. Sample only, not a quote.</p><div className="budget-total-line"><span>Whole trip planning range</span><strong>{formatMoney(displayTrip.estimatedBudget, displayTrip.currency)}</strong></div></section><section className="itinerary-side-note"><Icon name="spark" size={17} /><p><strong>Leave a little breathing room.</strong> This plan is a starting point. Opening hours, travel times, and costs can change.</p></section></aside></div><div className="itinerary-bottom-actions">{!previewTrip && <a href={`/planner?edit=${trip.id}`}><Icon name="edit" size={15} /> Edit trip preferences</a>}{session && <a href="/trips">See all My Trips <Icon name="arrow" size={15} /></a>}</div></main>{dialog && <ActivityDialog activity={dialog.activity} currency={trip.currency} onClose={() => setDialog(null)} onSave={dialog.mode === 'add' ? addActivity : editActivity} />}{deleteActivityId && <div className="dialog-backdrop"><section className="confirm-dialog" role="alertdialog" aria-modal="true"><span className="dialog-icon"><Icon name="trash" size={20} /></span><p className="eyebrow">A QUICK CHECK</p><h2>Remove this activity?</h2><p>This activity will be removed from Day {day.dayNumber}.</p><div className="dialog-actions"><button type="button" onClick={() => setDeleteActivityId(null)}>Keep it</button><button type="button" onClick={removeActivity}>Remove activity</button></div></section></div>}{authIntent && <GuestAuthModal title={authIntent === 'save' ? 'Sign in to save this trip' : 'Sign in to modify your itinerary'} onClose={() => setAuthIntent(null)} onAuthenticated={completeGuestAuthentication} />}{statusCandidate && <StatusConfirmDialog trip={trip} nextStatus={statusCandidate} onCancel={() => setStatusCandidate(null)} onConfirm={changeStatus} />}</>
+    <div className="itinerary-content-grid"><section className="day-plan-panel" role="tabpanel"><div className="day-plan-heading"><div><span className="eyebrow">DAY {day.dayNumber} · {formatDate(day.date, { weekday: 'long', month: 'long', day: 'numeric' })}</span><h2>{day.destination.split(',')[0]} <em>at your pace.</em></h2></div><button type="button" className="add-activity-button" onClick={() => startManualEdit()}><Icon name="plus" size={15} /> Add activity</button></div><div className="activity-list">{day.activities.length ? day.activities.map((activity, index) => <article className="itinerary-activity-card" key={activity.id}><div className="activity-order-controls"><><button type="button" disabled={index === 0} onClick={() => moveActivity(index, -1)} aria-label={`Move ${activity.title} earlier`}><Icon name="up" size={15} /></button><span>{String(index + 1).padStart(2, '0')}</span><button type="button" disabled={index === day.activities.length - 1} onClick={() => moveActivity(index, 1)} aria-label={`Move ${activity.title} later`}><Icon name="down" size={15} /></button></></div><div className="activity-picture"><img src={activity.image} alt="" loading="lazy" /><span>{activity.category}</span></div><div className="activity-details"><div className="activity-title-row"><h3>{activity.title}</h3><div className="activity-edit-actions"><button type="button" onClick={() => startManualEdit(activity, index)} aria-label={`Edit ${activity.title}`} title="Edit"><Icon name="edit" size={15} /></button><button type="button" onClick={() => startManualDelete(activity, index)} aria-label={`Delete ${activity.title}`} title="Delete"><Icon name="trash" size={15} /></button></div></div><p>{activity.description}</p><span className="activity-location"><Icon name="pin" size={13} />{activity.location}</span><div className="activity-facts"><span><Icon name="clock" size={14} />About {activity.durationMinutes} min</span><span><Icon name="wallet" size={14} />~{formatMoney(activity.estimatedCost, displayTrip.currency)}</span></div>{activity.transportAfter && <div className="activity-transport"><Icon name={activity.transportAfter.mode === 'Walk' ? 'walk' : activity.transportAfter.mode === 'Local transit' ? 'train' : 'car'} size={15} /><span>Next stop: {activity.transportAfter.mode} · {activity.transportAfter.duration}</span><strong>~{formatMoney(activity.transportAfter.estimatedCost, displayTrip.currency)}</strong></div>}</div></article>) : <EmptyState title="A little space in the day" description="Add an activity idea whenever something catches your eye." actionLabel="Add an activity" onAction={() => startManualEdit()} icon="spark" />}</div></section><aside className="itinerary-side-column"><MapPlaceholder day={day} mapProvider={displayTrip.mapProvider} /><section className="day-budget-card"><div><span className="eyebrow">A LOOSE SPENDING GUIDE</span><h2>Today’s <em>estimate.</em></h2></div><strong>{formatMoney(getDayEstimate(day), displayTrip.currency)}</strong><div className="budget-meter"><span style={{ width: `${Math.min(100, displayTrip.budgetPerPersonDay ? (getDayEstimate(day) / (displayTrip.budgetPerPersonDay * (displayTrip.adults + displayTrip.children))) * 100 : 0)}%` }} /></div><p>Activity and local transport ideas for {displayTrip.adults + displayTrip.children} travellers. Sample only, not a quote.</p><div className="budget-total-line"><span>Whole trip planning range</span><strong>{formatMoney(displayTrip.estimatedBudget, displayTrip.currency)}</strong></div></section><section className="itinerary-side-note"><Icon name="spark" size={17} /><p><strong>Leave a little breathing room.</strong> This plan is a starting point. Opening hours, travel times, and costs can change.</p></section></aside></div><div className="itinerary-bottom-actions"><a href={`/planner?edit=${trip.id}&step=review`} onClick={(event) => { event.preventDefault(); navigateTo(`/planner?edit=${trip.id}&step=review`) }}><Icon name="left" size={15} /> Back to Review</a></div></main>{dialog && <ActivityDialog activity={dialog.activity} currency={trip.currency} onClose={() => setDialog(null)} onSave={dialog.mode === 'add' ? addActivity : editActivity} />}{deleteActivityId && <div className="dialog-backdrop"><section className="confirm-dialog" role="alertdialog" aria-modal="true"><span className="dialog-icon"><Icon name="trash" size={20} /></span><p className="eyebrow">A QUICK CHECK</p><h2>Remove this activity?</h2><p>This activity will be removed from Day {day.dayNumber}.</p><div className="dialog-actions"><button type="button" onClick={() => setDeleteActivityId(null)}>Keep it</button><button type="button" onClick={removeActivity}>Remove activity</button></div></section></div>}{authIntent && <GuestAuthModal title={authIntent === 'save' ? 'Sign in to save this trip' : 'Sign in to modify your itinerary'} onClose={() => setAuthIntent(null)} onAuthenticated={completeGuestAuthentication} />}{statusCandidate && <StatusConfirmDialog trip={trip} nextStatus={statusCandidate} onCancel={() => setStatusCandidate(null)} onConfirm={changeStatus} />}</>
 }
