@@ -16,7 +16,7 @@ import {
 } from './tripStore.js'
 import { navigateTo } from './navigation.js'
 import './TravelPages.css'
-import { createUserTrip, deleteUserTrip, duplicateUserTrip, getUserTrip, listUserTrips, modifyAiItinerary, setUserTripStatus, updateUserTrip } from './tripApi.js'
+import { applyUserItinerary, createUserTrip, deleteUserTrip, duplicateUserTrip, getUserTrip, listUserTrips, modifyAiItinerary, setUserTripStatus } from './tripApi.js'
 import { createTripActivity, deleteTripActivity, loadOrCreateTripActivities, saveItineraryActivities, updateTripActivity } from './activityApi.js'
 import { getBudgetPerPersonDay } from './budget.js'
 
@@ -406,6 +406,7 @@ export function ItineraryResultsPage({ tripId }) {
     if (!activeSession) { setAuthIntent('modify'); return }
     if (trip.saved && !activitiesReady) { setNotice('Your saved activities are still loading. Please try again in a moment.'); return }
     if (!requestedInstructions.trim()) { setNotice('Describe what you would like to change first.'); return }
+    setAiModifyFailed(false)
     setIsPreviewing(true)
     setNotice('')
     try {
@@ -457,33 +458,7 @@ export function ItineraryResultsPage({ tripId }) {
         setNotice('AI changes applied to this unsaved trip in memory.')
         return
       }
-      const oldActivities = trip.days.flatMap((item) => item.activities)
-      const nextActivities = previewTrip.days.flatMap((item) => item.activities)
-      const oldApiIds = new Set(oldActivities.map((activity) => String(activity.id)).filter((id) => /^\d+$/.test(id)))
-      const nextIds = new Set(nextActivities.map((activity) => String(activity.id)))
-      for (const oldId of oldApiIds) {
-        if (!nextIds.has(oldId)) await deleteTripActivity(trip.id, oldId)
-      }
-      const savedTrip = await updateUserTrip(userId, { ...trip, ...previewTrip, status: trip.status, saved: true })
-      const days = []
-      for (const proposedDay of previewTrip.days) {
-        const activities = []
-        const prepared = []
-        for (const [index, activity] of proposedDay.activities.entries()) {
-          const payload = { ...activity, sortOrder: 100000 + index }
-          const stored = oldApiIds.has(String(activity.id))
-            ? await updateTripActivity(trip.id, payload, proposedDay)
-            : await createTripActivity(trip.id, payload, proposedDay)
-          prepared.push({ stored, activity, index })
-        }
-        for (const { stored, activity, index } of prepared) {
-          const finalActivity = await updateTripActivity(trip.id, { ...stored, sortOrder: index + 1 }, proposedDay)
-          activities.push({ ...finalActivity, ...(activity.place ? { place: activity.place } : {}) })
-        }
-        days.push({ ...proposedDay, activities })
-      }
-      const merged = { ...savedTrip, ...previewTrip, id: savedTrip.id, status: trip.status, saved: true, days }
-      updateTrip(savedTrip.id, merged, userId)
+      const merged = await applyUserItinerary(userId, { ...trip, ...previewTrip, status: trip.status, saved: true })
       setTrip(merged)
       setPreviewTrip(null)
       setNotice('AI changes applied to your saved trip.')
@@ -492,8 +467,7 @@ export function ItineraryResultsPage({ tripId }) {
   }
   const regenerateInstructions = 'Regenerate this itinerary with fresh activity suggestions while preserving the trip dates, destinations, budget, travellers, and preferences.'
   const regenerate = () => {
-    setAiInstructions(regenerateInstructions)
-    if (!session) { setAuthIntent('modify'); return }
+    if (!session) { setAuthIntent('regenerate'); return }
     void previewChanges(null, session, regenerateInstructions)
   }
   const completeGuestAuthentication = (authenticatedSession) => {
@@ -502,6 +476,7 @@ export function ItineraryResultsPage({ tripId }) {
     setAuthIntent(null)
     if (intent === 'save') void saveTrip(authenticatedSession)
     if (intent === 'modify') void previewChanges(null, authenticatedSession)
+    if (intent === 'regenerate') void previewChanges(null, authenticatedSession, regenerateInstructions)
   }
   const persistActivityDays = (days, message) => {
     const estimatedBudget = days.reduce((sum, item) => sum + getDayEstimate(item), 0)
@@ -612,7 +587,7 @@ export function ItineraryResultsPage({ tripId }) {
         {notice && <p className="itinerary-notice" role="status"><Icon name="check" size={15} />{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss message"><Icon name="close" size={14} /></button></p>}
         <div className="mock-disclosure itinerary-disclosure"><span className="disclosure-dot" /> Place details appear only when verified. Activity costs, restaurant prices and travel durations are estimates.</div>
         <AiProviderStatus provider={displayTrip.aiProvider} />
-        <section className="ai-modify-panel"><div><p className="eyebrow">MAKE IT YOURS</p><h2>Ask AI to Modify Your Itinerary</h2><p>Describe how you would like AI to adjust your trip. You can change activities, replace places, or reorganise your daily schedule.</p></div><form onSubmit={previewChanges}><label htmlFor="ai-trip-instructions">Ask AI to Modify Your Itinerary</label><textarea id="ai-trip-instructions" value={aiInstructions} onChange={(event) => setAiInstructions(event.target.value)} placeholder="e.g. Replace the afternoon activities on Day 2 with more local food experiences." maxLength={2000} disabled={isPreviewing || isApplying || Boolean(previewTrip)} /><div className="ai-modify-actions">{previewTrip ? <><button className="ai-secondary-button" type="button" onClick={discardPreview} disabled={isApplying}>Discard preview</button><button className="ai-primary-button" type="button" onClick={applyPreview} disabled={isApplying}>{isApplying ? 'Applying…' : 'Apply changes'}</button></> : <button className="ai-primary-button" type="submit" disabled={isPreviewing || !aiInstructions.trim()}>{isPreviewing ? 'Preparing preview…' : aiModifyFailed ? 'Try again' : 'Preview changes'}</button>}</div>{!userId && <p className="ai-auth-hint">Sign in or register to preview AI changes. Your current itinerary stays available.</p>}</form></section>
+        <section className="ai-modify-panel"><div><p className="eyebrow">MAKE IT YOURS</p><h2>Ask AI to Modify Your Itinerary</h2><p>Describe how you would like AI to adjust your trip. You can change activities, replace places, or reorganise your daily schedule.</p></div><form onSubmit={previewChanges}><label htmlFor="ai-trip-instructions">Ask AI to Modify Your Itinerary</label><textarea id="ai-trip-instructions" value={aiInstructions} onChange={(event) => { setAiInstructions(event.target.value); setAiModifyFailed(false) }} placeholder="e.g. Replace the afternoon activities on Day 2 with more local food experiences." maxLength={2000} disabled={isPreviewing || isApplying || Boolean(previewTrip)} /><div className="ai-modify-actions">{previewTrip ? <><button className="ai-secondary-button" type="button" onClick={discardPreview} disabled={isApplying}>Discard preview</button><button className="ai-primary-button" type="button" onClick={applyPreview} disabled={isApplying}>{isApplying ? 'Applying…' : 'Apply changes'}</button></> : <button className="ai-primary-button" type="submit" disabled={isPreviewing || !aiInstructions.trim()}>{isPreviewing ? 'Preparing preview…' : aiModifyFailed ? 'Try again' : 'Preview changes'}</button>}</div>{!userId && <p className="ai-auth-hint">Sign in or register to preview AI changes. Your current itinerary stays available.</p>}</form></section>
         <section className="itinerary-day-navigation"><div><p className="eyebrow">YOUR DAYS, YOUR WAY</p><h2>A plan with <em>room to roam.</em></h2></div><div className="day-tabs" role="tablist" aria-label="Choose itinerary day">{displayTrip.days.map((item,index)=><button key={item.dayNumber} type="button" role="tab" aria-selected={activeDay===index} className={activeDay===index?'active':''} onClick={()=>setActiveDay(index)}><strong>Day {item.dayNumber}</strong><small>{formatDate(item.date,{weekday:'short',month:'short',day:'numeric'})}</small></button>)}</div></section>
         <div className="itinerary-content-grid">
           <section className="day-plan-panel" role="tabpanel">

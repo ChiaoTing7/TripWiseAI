@@ -1,4 +1,5 @@
 import * as tripRepository from '../repositories/trip.repository.js'
+import * as activityService from './activity.service.js'
 import { ApiError } from './api-error.js'
 
 const constraintKeys = ['accessibility', 'dietary', 'mustDo', 'avoid']
@@ -141,6 +142,41 @@ export async function updateTrip(userId, tripId, input) {
   const updated = await tripRepository.updateTrip(userId, id, buildTrip(input, current))
   if (!updated) throw new ApiError(404, 'Trip not found.', 'NOT_FOUND')
   return updated
+}
+
+export async function applyItinerary(userId, tripId, input) {
+  const id = validId(tripId)
+  objectInput(input)
+  if (!Array.isArray(input.days) || !input.days.length) invalid('days must contain at least one itinerary day.')
+  const current = await tripRepository.findTripById(userId, id)
+  if (!current) throw new ApiError(404, 'Trip not found.', 'NOT_FOUND')
+  const trip = buildTrip(input.trip, current)
+  if (trip.startDate !== current.startDate || trip.endDate !== current.endDate) {
+    throw new ApiError(409, 'Changing trip dates through AI Apply is not supported. The saved itinerary was not changed.', 'ITINERARY_DATE_CHANGE_UNSUPPORTED')
+  }
+  const expectedDays = Math.round((Date.parse(`${trip.endDate}T00:00:00Z`) - Date.parse(`${trip.startDate}T00:00:00Z`)) / 86400000) + 1
+  if (input.days.length !== expectedDays) invalid('days must match the saved trip date range.')
+  const days = input.days.map((day, index) => {
+    if (!day || day.dayNumber !== index + 1 || day.date !== new Date(Date.parse(`${trip.startDate}T00:00:00Z`) + index * 86400000).toISOString().slice(0, 10) || !Array.isArray(day.activities)) {
+      invalid('Each itinerary day must match the saved trip date range and order.')
+    }
+    return {
+      dayNumber: day.dayNumber,
+      date: day.date,
+      activities: day.activities.map((activity) => activityService.prepareItineraryActivity({
+        ...activity,
+        date: day.date,
+        dayNumber: day.dayNumber,
+        sortOrder: undefined,
+      }, trip)),
+    }
+  })
+  const result = await tripRepository.applyItinerary(userId, id, trip, days)
+  if (result.notFound) throw new ApiError(404, 'Trip not found.', 'NOT_FOUND')
+  if (result.dateChanged) throw new ApiError(409, 'The trip dates changed before AI Apply. Reload the itinerary and try again.', 'ITINERARY_DATE_CHANGE_UNSUPPORTED')
+  const updatedTrip = await tripRepository.findTripById(userId, id)
+  const activities = await activityService.listActivities(userId, id)
+  return { trip: updatedTrip, activities }
 }
 
 export async function updateTripStatus(userId, tripId, status) {

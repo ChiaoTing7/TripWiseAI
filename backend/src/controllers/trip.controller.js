@@ -20,6 +20,11 @@ export async function updateTrip(request, response) {
   response.status(200).json({ data: { trip } })
 }
 
+export async function applyItinerary(request, response) {
+  const result = await tripService.applyItinerary(request.user.userId, request.params.tripId, request.body)
+  response.status(200).json({ data: result })
+}
+
 export async function updateTripStatus(request, response) {
   const trip = await tripService.updateTripStatus(
     request.user.userId,

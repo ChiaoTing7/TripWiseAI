@@ -128,6 +128,10 @@ function buildActivity(input, trip, current = null) {
   }
 }
 
+export function prepareItineraryActivity(input, trip) {
+  return buildActivity(input, trip)
+}
+
 function mapDuplicate(error) {
   if (error.code === 'ER_DUP_ENTRY') {
     throw new ApiError(409, 'The requested activity order or itinerary day already exists.', 'CONFLICT')

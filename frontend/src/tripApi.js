@@ -1,5 +1,6 @@
 import { apiRequest } from './apiClient.js'
 import { getTrips, saveTrips } from './tripStore.js'
+import { activityFromApi, activityToApi } from './activityApi.js'
 
 function toTripPayload(trip) {
   return {
@@ -87,6 +88,27 @@ export async function updateUserTrip(userId, trip) {
   return cacheTrip(fromApiTrip(unwrapTrip(response), trip), userId)
 }
 
+export async function applyUserItinerary(userId, trip) {
+  const response = await apiRequest(`trips/${encodeURIComponent(trip.id)}/itinerary`, {
+    method: 'PUT',
+    body: {
+      trip: toTripPayload(trip),
+      days: (trip.days || []).map((day) => ({
+        dayNumber: day.dayNumber,
+        date: day.date,
+        activities: (day.activities || []).map((activity) => activityToApi(activity, day)),
+      })),
+    },
+  })
+  const saved = fromApiTrip(response?.data?.trip, trip)
+  const activities = (response?.data?.activities || []).map(activityFromApi)
+  saved.days = (trip.days || []).map((day) => ({
+    ...day,
+    activities: activities.filter((activity) => Number(activity.dayNumber) === Number(day.dayNumber)),
+  }))
+  return cacheTrip(saved, userId)
+}
+
 export async function setUserTripStatus(userId, tripId, status) {
   const response = await apiRequest(`trips/${encodeURIComponent(tripId)}/status`, { method: 'PATCH', body: { status } })
   const existing = getTrips(userId).find((trip) => String(trip.id) === String(tripId))
@@ -111,9 +133,84 @@ export async function generateAiItinerary({ destination, startDate, endDate, cur
 }
 
 export async function modifyAiItinerary(itinerary, instructions) {
+  const compactItinerary = {
+    name: itinerary.name,
+    destinations: itinerary.destinations,
+    startDate: itinerary.startDate,
+    endDate: itinerary.endDate,
+    adults: itinerary.adults,
+    children: itinerary.children,
+    budget: itinerary.budget,
+    budgetLevel: itinerary.budgetLevel,
+    currency: itinerary.currency,
+    interests: itinerary.interests || [],
+    pace: itinerary.pace || 'balanced',
+    status: itinerary.status,
+    saved: itinerary.saved,
+    days: (itinerary.days || []).map((day) => ({
+      dayNumber: day.dayNumber,
+      date: day.date,
+      destination: day.destination,
+      title: day.title,
+      activities: (day.activities || []).map((activity) => ({
+        id: activity.id,
+        title: activity.title,
+        description: activity.description || '',
+        category: activity.category || 'Explore',
+        location: activity.location || '',
+        placeId: activity.place?.placeId || activity.placeId || null,
+        placeSearchQuery: activity.placeSearchQuery || '',
+        startTime: activity.startTime,
+        durationMinutes: activity.durationMinutes,
+        estimatedCost: activity.estimatedCost,
+        transportAfter: activity.transportAfter ? {
+          mode: activity.transportAfter.mode || '',
+          duration: activity.transportAfter.duration || '',
+          estimatedCost: activity.transportAfter.estimatedCost || 0,
+        } : null,
+        mealSlot: activity.mealSlot || null,
+      })),
+    })),
+  }
   const response = await apiRequest('ai/itineraries/modify', {
     method: 'POST',
-    body: { itinerary, instructions },
+    body: { itinerary: compactItinerary, instructions },
   })
-  return response?.data?.itinerary
+  const modified = response?.data?.itinerary
+  if (!modified?.days) return modified
+
+  return {
+    ...modified,
+    days: modified.days.map((day) => {
+      const originalDay = (itinerary.days || []).find((item) => Number(item.dayNumber) === Number(day.dayNumber))
+        || (itinerary.days || []).find((item) => item.date === day.date)
+      if (!originalDay) return day
+      return {
+        ...originalDay,
+        ...day,
+        activities: (day.activities || []).map((activity) => {
+          const originalActivity = (originalDay.activities || []).find((item) => String(item.id) === String(activity.id))
+          const originalMeal = activity.mealSlot
+            ? (originalDay.activities || []).find((item) => item.mealSlot === activity.mealSlot)
+            : null
+          if (originalMeal) {
+            return {
+              ...activity,
+              ...originalMeal,
+              id: originalMeal.id,
+              title: activity.title,
+              startTime: activity.startTime,
+              durationMinutes: activity.durationMinutes,
+            }
+          }
+          const samePlace = originalActivity
+            && originalActivity.title?.trim().toLowerCase() === activity.title?.trim().toLowerCase()
+            && (originalActivity.location || '') === (activity.location || '')
+          return samePlace
+            ? { ...activity, place: originalActivity.place, placeVerification: originalActivity.placeVerification }
+            : activity
+        }),
+      }
+    }),
+  }
 }

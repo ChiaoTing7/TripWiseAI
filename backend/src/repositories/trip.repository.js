@@ -207,6 +207,72 @@ export async function updateTrip(userId, tripId, trip) {
   return findTripById(userId, tripId)
 }
 
+export async function applyItinerary(userId, tripId, trip, days) {
+  const connection = await pool.getConnection()
+  try {
+    await connection.beginTransaction()
+    const [ownedRows] = await connection.execute(
+      'SELECT id, start_date, end_date FROM trips WHERE id = ? AND user_id = ? FOR UPDATE',
+      [tripId, userId],
+    )
+    if (!ownedRows.length) {
+      await connection.rollback()
+      return { notFound: true }
+    }
+    if (dateOnly(ownedRows[0].start_date) !== trip.startDate || dateOnly(ownedRows[0].end_date) !== trip.endDate) {
+      await connection.rollback()
+      return { dateChanged: true }
+    }
+
+    await connection.execute(
+      `UPDATE trips SET name = ?, destination_mode = ?, start_date = ?, end_date = ?,
+       adults = ?, children = ?, budget_level = ?, currency = ?, pace = ?, status = ?
+       WHERE id = ? AND user_id = ?`,
+      [trip.name, trip.destinationMode, trip.startDate, trip.endDate, trip.adults, trip.children,
+        trip.budgetLevel, trip.currency, trip.pace, trip.status, tripId, userId],
+    )
+    await connection.execute('DELETE FROM trip_destinations WHERE trip_id = ?', [tripId])
+    await connection.execute('DELETE FROM trip_interests WHERE trip_id = ?', [tripId])
+    await connection.execute('DELETE FROM trip_constraints WHERE trip_id = ?', [tripId])
+    await insertChildren(connection, tripId, trip)
+
+    await connection.execute(
+      `DELETE a FROM activities a
+       JOIN itinerary_days d ON d.id = a.itinerary_day_id
+       WHERE d.trip_id = ?`,
+      [tripId],
+    )
+    await connection.execute('DELETE FROM itinerary_days WHERE trip_id = ?', [tripId])
+    for (const day of days) {
+      const [dayResult] = await connection.execute(
+        'INSERT INTO itinerary_days (trip_id, day_number, date) VALUES (?, ?, ?)',
+        [tripId, day.dayNumber, day.date],
+      )
+      const dayId = String(dayResult.insertId)
+      for (const [index, activity] of day.activities.entries()) {
+        await connection.execute(
+          `INSERT INTO activities
+           (itinerary_day_id, title, description, category, location, start_time,
+            duration_minutes, estimated_cost, image_url, reason, provenance,
+            transport_mode, transport_duration_minutes, transport_estimated_cost, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [dayId, activity.title, activity.description, activity.category, activity.location,
+            activity.startTime, activity.durationMinutes, activity.estimatedCost, activity.imageUrl,
+            activity.reason, activity.provenance, activity.transportMode,
+            activity.transportDurationMinutes, activity.transportEstimatedCost, index + 1],
+        )
+      }
+    }
+    await connection.commit()
+    return { applied: true }
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
+}
+
 export async function deleteTrip(userId, tripId) {
   const [result] = await pool.execute(
     'DELETE FROM trips WHERE id = ? AND user_id = ?',
