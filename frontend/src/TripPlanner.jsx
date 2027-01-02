@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getSession } from './authStore.js'
 import { getTripById, getTrips, storeUnsavedTrip, updateTrip } from './tripStore.js'
-import { generateAiItinerary, updateUserTrip } from './tripApi.js'
+import { generateAiItinerary, searchCityOptions, updateUserTrip } from './tripApi.js'
+import { countries, countryName, cityNameKey, popularCities, restoreCitySelection } from './countryCities.js'
 import { GuestAuthModal } from './AuthPages.jsx'
 import { navigateTo } from './navigation.js'
 import { budgetAmounts } from './budget.js'
@@ -12,13 +13,6 @@ function toISODate(date) {
 }
 
 const today = toISODate(new Date())
-
-const suggestions = [
-  { name: 'Kyoto', country: 'Japan', image: 'https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=180&q=75' },
-  { name: 'Amalfi Coast', country: 'Italy', image: 'https://images.unsplash.com/photo-1516483638261-f4dbaf036963?auto=format&fit=crop&w=180&q=75' },
-  { name: 'Swiss Alps', country: 'Switzerland', image: 'https://images.unsplash.com/photo-1531366936337-7c912a4589a7?auto=format&fit=crop&w=180&q=75' },
-  { name: 'Chiang Mai', country: 'Thailand', image: 'https://images.unsplash.com/photo-1508009603885-50cf7c579365?auto=format&fit=crop&w=180&q=75' },
-]
 
 const steps = ['Destination', 'Travel dates', 'Travellers', 'Budget', 'Interests', 'Travel pace', 'Review']
 const interestOptions = [
@@ -126,29 +120,108 @@ function StepIntro({ kicker, title, description }) {
   return <div className="planner-step-intro"><p className="eyebrow">{kicker}</p><h1>{title}</h1><p>{description}</p></div>
 }
 
-function DestinationStep({ destinations, setDestinations, error }) {
+function DestinationStep({ countryCode, setCountry, destinations, setDestinations, error, needsLegacyReview }) {
   const [query, setQuery] = useState('')
-  const [inputError, setInputError] = useState('')
-  const addDestination = (value) => {
-    const cleaned = value.trim().replace(/,$/, '')
-    if (!cleaned) return
-    if (destinations.some((place) => place.toLowerCase() === cleaned.toLowerCase())) {
-      setInputError(`${cleaned} is already on your trip.`)
-      return
-    }
-    setDestinations([...destinations, cleaned])
+  const [results, setResults] = useState([])
+  const [searchError, setSearchError] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const searchTerm = query.trim()
+  const country = countryName(countryCode)
+  const selectedNames = new Set(destinations.map((city) => cityNameKey(city.name)))
+  const popular = (popularCities[countryCode] || []).map((name) => ({ name, country, countryCode, region: null, placeId: null }))
+  const options = (searchTerm.length >= 2 ? results : expanded ? popular : popular.slice(0, 6))
+    .filter((city) => !selectedNames.has(cityNameKey(city.name)))
+
+  useEffect(() => {
+    const term = query.trim()
+    if (!countryCode || term.length < 2) return undefined
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setSearching(true)
+      try {
+        const cities = await searchCityOptions(countryCode, term, controller.signal)
+        if (!controller.signal.aborted) setResults(cities)
+      } catch (requestError) {
+        if (!controller.signal.aborted) setSearchError(requestError.message)
+      } finally {
+        if (!controller.signal.aborted) setSearching(false)
+      }
+    }, 300)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [countryCode, query])
+
+  const changeCountry = (code) => {
+    setCountry(code)
     setQuery('')
-    setInputError('')
+    setResults([])
+    setSearchError('')
+    setSearching(false)
+    setExpanded(false)
   }
-  const removeDestination = (place) => setDestinations(destinations.filter((item) => item !== place))
-  const filtered = suggestions.filter((suggestion) => !destinations.includes(`${suggestion.name}, ${suggestion.country}`))
+  const changeQuery = (value) => {
+    setQuery(value)
+    setResults([])
+    setSearchError('')
+    setSearching(value.trim().length >= 2)
+  }
+  const addCity = (city) => {
+    if (destinations.length >= 3 || selectedNames.has(cityNameKey(city.name))) return
+    setDestinations([...destinations, city])
+    changeQuery('')
+  }
+  const moveCity = (from, to) => {
+    if (!Number.isInteger(from) || from < 0 || from >= destinations.length || to < 0 || to >= destinations.length) return
+    const next = [...destinations]
+    const [city] = next.splice(from, 1)
+    next.splice(to, 0, city)
+    setDestinations(next)
+  }
 
   return <>
-    <StepIntro kicker="FIRST, THE SOMEWHERE" title={<>Where would you<br /><em>like to wander?</em></>} description="Choose one place or stitch a few together. We’ll help you find a lovely way between them." />
-    <div className="planner-field-block"><label className="planner-label" htmlFor="destination-input">Add a destination <span>City, region, or country</span></label><div className={`destination-entry${error || inputError ? ' has-error' : ''}`}><PlannerIcon name="pin" size={20} /><input id="destination-input" value={query} onChange={(event) => { setQuery(event.target.value); setInputError('') }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addDestination(query) } }} placeholder="Try Kyoto, Japan" aria-describedby={error || inputError ? 'destination-error' : undefined} /><button type="button" onClick={() => addDestination(query)} aria-label="Add destination"><PlannerIcon name="plus" size={19} /></button></div>{(error || inputError) && <p className="field-error" id="destination-error">{inputError || error}</p>}</div>
-    {destinations.length > 0 && <div className="selected-destinations"><span className="planner-label">YOUR ROUTE <span>{destinations.length} {destinations.length === 1 ? 'stop' : 'stops'}</span></span><div className="destination-chips">{destinations.map((place, index) => <span className="destination-chip" key={place}><span className="chip-index">0{index + 1}</span>{place}<button type="button" onClick={() => removeDestination(place)} aria-label={`Remove ${place}`}><PlannerIcon name="close" size={14} /></button></span>)}</div></div>}
-    <div className="suggestions-block"><div className="suggestions-heading"><span className="planner-label">A FEW PLACES TO SPARK AN IDEA</span><span>Popular right now</span></div><div className="suggestion-grid">{filtered.slice(0, 4).map((item) => <button className="suggestion-card" type="button" key={item.name} onClick={() => addDestination(`${item.name}, ${item.country}`)}><img src={item.image} alt="" loading="lazy" /><span><strong>{item.name}</strong><small>{item.country}</small></span><i><PlannerIcon name="plus" size={15} /></i></button>)}</div></div>
-    <div className="planner-hint"><PlannerIcon name="spark" size={17} /><span>Travelling through more than one place? Add stops in the order you’d like to visit.</span></div>
+    <StepIntro kicker="FIRST, THE SOMEWHERE" title={<>Where would you<br /><em>like to wander?</em></>} description="Choose a country, then add up to three cities in the order you want to visit." />
+    {needsLegacyReview && !countryCode && <p className="field-error">This older trip’s destinations could not be restored as one country with up to three cities. Select its country and cities before saving changes.</p>}
+    <div className="planner-field-block">
+      <label className="planner-label" htmlFor="country-input">Country</label>
+      <div className="destination-entry"><select id="country-input" value={countryCode} onChange={(event) => changeCountry(event.target.value)}>
+        <option value="">Select a country</option>
+        {countries.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
+      </select></div>
+    </div>
+    <div className="planner-field-block">
+      {destinations.length < 3 ? <>
+        <label className="planner-label" htmlFor="destination-input">Search cities</label>
+        <div className="destination-entry"><PlannerIcon name="pin" size={20} />
+          <input id="destination-input" value={query} disabled={!countryCode} onChange={(event) => changeQuery(event.target.value)} placeholder="Search for a city" aria-describedby="city-search-help" />
+        </div>
+        <p id="city-search-help" className="city-search-help">You can add up to 3 cities.</p>
+      </> : <p className="city-limit-message" role="status">You've reached the maximum of 3 cities. Remove a city to add another.</p>}
+      {error && <p className="field-error">{error}</p>}
+      {searchError && <p className="field-error" role="alert">{searchError}</p>}
+    </div>
+    {destinations.length > 0 && <div className="selected-destinations">
+      <span className="planner-label">YOUR ROUTE <span>{destinations.length} of 3 cities</span></span>
+      <ol className="city-route-list">{destinations.map((city, index) => <li key={cityNameKey(city.name)} draggable
+        onDragStart={(event) => event.dataTransfer.setData('text/plain', String(index))}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => { event.preventDefault(); const value = event.dataTransfer.getData('text/plain'); if (value !== '') moveCity(Number(value), index) }}>
+        <span className="city-drag-handle" aria-hidden="true" title="Drag to reorder"><i /><i /><i /><i /></span>
+        <span className="chip-index">{String(index + 1).padStart(2, '0')}</span>
+        <span className="city-route-name">{city.name} <small>{[city.region, country].filter(Boolean).join(', ')}</small></span>
+        <button type="button" onClick={() => setDestinations(destinations.filter((_, position) => position !== index))} aria-label={'Remove ' + city.name}>×</button>
+      </li>)}</ol>
+    </div>}
+    {countryCode && destinations.length < 3 && <div className="suggestions-block">
+      <div className="suggestions-heading"><span className="planner-label">{searchTerm.length >= 2 ? 'SEARCH RESULTS' : 'POPULAR CITIES'}</span>
+        {searchTerm.length < 2 && popular.length > 6 && <button type="button" className="city-view-all" onClick={() => setExpanded(!expanded)}>{expanded ? 'Show less' : 'View All'}</button>}
+      </div>
+      {searchTerm.length >= 2 && searching && <p role="status">Searching…</p>}
+      {searchTerm.length >= 2 && !searching && !searchError && !options.length && <p role="status">No matching cities found.</p>}
+      <div className="city-options">{options.map((city) => <button type="button" key={city.placeId || city.name} onClick={() => addCity(city)}>
+        <span>{city.name}<small>{[city.region, country].filter(Boolean).join(', ')}</small></span><PlannerIcon name="plus" size={16} />
+      </button>)}</div>
+    </div>}
+    <div className="planner-hint"><PlannerIcon name="spark" size={17} /><span>Select one to three cities. Drag the selected cities to reorder your route.</span></div>
   </>
 }
 
@@ -185,11 +258,11 @@ function ReviewStep({ form, onEdit }) {
   const duration = form.startDate && form.endDate ? Math.max(1, Math.round((new Date(`${form.endDate}T00:00:00`) - new Date(`${form.startDate}T00:00:00`)) / 86400000) + 1) : 0
   const budget = budgetLevels.find((level) => level.id === form.budget)
   const formattedDate = (date) => date ? new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not set'
-  return <><StepIntro kicker="A LITTLE LOOK BEFORE YOU GO" title={<>Your trip is<br /><em>taking shape.</em></>} description="Here’s the outline so far. Anything you’d like to change? Just hop back to that step." /><div className="review-card"><ReviewRow label="YOUR DESTINATIONS" value={form.destinations.join('  →  ')} onEdit={() => onEdit(0)} /><ReviewRow label="WHEN" value={`${formattedDate(form.startDate)} — ${formattedDate(form.endDate)}${duration ? ` · ${duration} days` : ''}`} onEdit={() => onEdit(1)} /><ReviewRow label="YOUR TRAVELLERS" value={`${form.adults} ${form.adults === 1 ? 'adult' : 'adults'}${form.children ? `, ${form.children} ${form.children === 1 ? 'child' : 'children'}` : ''}`} onEdit={() => onEdit(2)} /><ReviewRow label="BUDGET FEEL" value={`${budget.title} · ${form.currency}`} onEdit={() => onEdit(3)} /><ReviewRow label="THINGS YOU LOVE" value={form.interests.join(' · ')} onEdit={() => onEdit(4)} /><ReviewRow label="YOUR PACE" value={form.pace[0].toUpperCase() + form.pace.slice(1)} onEdit={() => onEdit(5)} /></div><p className="review-mock-note"><span className="disclosure-dot" /> Your preferences stay in this browser. Sample prices and travel ideas are not verified live.</p></>
+  return <><StepIntro kicker="A LITTLE LOOK BEFORE YOU GO" title={<>Your trip is<br /><em>taking shape.</em></>} description="Here’s the outline so far. Anything you’d like to change? Just hop back to that step." /><div className="review-card"><ReviewRow label="YOUR DESTINATIONS" value={form.destinations.map((city) => city.name).join('  →  ')} onEdit={() => onEdit(0)} /><ReviewRow label="WHEN" value={`${formattedDate(form.startDate)} — ${formattedDate(form.endDate)}${duration ? ` · ${duration} days` : ''}`} onEdit={() => onEdit(1)} /><ReviewRow label="YOUR TRAVELLERS" value={`${form.adults} ${form.adults === 1 ? 'adult' : 'adults'}${form.children ? `, ${form.children} ${form.children === 1 ? 'child' : 'children'}` : ''}`} onEdit={() => onEdit(2)} /><ReviewRow label="BUDGET FEEL" value={`${budget.title} · ${form.currency}`} onEdit={() => onEdit(3)} /><ReviewRow label="THINGS YOU LOVE" value={form.interests.join(' · ')} onEdit={() => onEdit(4)} /><ReviewRow label="YOUR PACE" value={form.pace[0].toUpperCase() + form.pace.slice(1)} onEdit={() => onEdit(5)} /></div>{form.destinations.length > 1 && <p className="field-error">Multi-city generation is coming in a later phase. You can review and edit your selected route.</p>}<p className="review-mock-note"><span className="disclosure-dot" /> Your preferences stay in this browser. Sample prices and travel ideas are not verified live.</p></>
 }
 
 function PlannerSidebar({ form, currentStep }) {
-  const first = form.destinations[0] || 'Your next somewhere'
+  const first = form.destinations[0]?.name || 'Your next somewhere'
   return <aside className="planner-sidebar"><div className="sidebar-image"><img src="https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?auto=format&fit=crop&w=760&q=80" alt="Mountain lake in the Swiss Alps" /><span className="sidebar-image-label"><PlannerIcon name="pin" size={15} /> A JOURNEY STARTS SOMEWHERE</span></div><div className="sidebar-copy"><span className="sidebar-kicker">A NOTE TO YOUR FUTURE SELF</span><h2>Good trips begin with a little <em>curiosity.</em></h2><p>We’ll use the details you share to shape a thoughtful starting point. The best moments are still yours to find.</p><div className="sidebar-route"><span className="route-indicator"><i /><i /></span><span><small>YOUR ROUTE SO FAR</small><strong>{first}{form.destinations.length > 1 ? ` + ${form.destinations.length - 1} more` : ''}</strong></span></div><div className="sidebar-steps"><span className="sidebar-step-count">0{currentStep + 1}</span><span>of 07 little steps</span><span className="sidebar-leaf">✳</span></div></div></aside>
 }
 
@@ -200,7 +273,7 @@ function TripPlanner() {
   const editingId = plannerParams.get('edit')
   const existingTrip = editingId ? getTripById(editingId, session?.userId) || getTripById(editingId) : null
   const [form, setForm] = useState(() => existingTrip ? {
-    destinations: existingTrip.destinations,
+    ...restoreCitySelection(existingTrip.destinations),
     startDate: existingTrip.startDate,
     endDate: existingTrip.endDate,
     adults: existingTrip.adults,
@@ -209,14 +282,19 @@ function TripPlanner() {
     currency: existingTrip.currency,
     interests: existingTrip.interests,
     pace: existingTrip.pace,
-  } : { destinations: [], startDate: '', endDate: '', adults: 2, children: 0, budget: 'moderate', currency: 'MYR', interests: [], pace: 'balanced' })
+  } : { countryCode: '', destinations: [], startDate: '', endDate: '', adults: 2, children: 0, budget: 'moderate', currency: 'MYR', interests: [], pace: 'balanced' })
   const [errors, setErrors] = useState({})
   const [isGenerating, setIsGenerating] = useState(false)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const update = (field, value) => { setForm((previous) => ({ ...previous, [field]: value })); setErrors((previous) => ({ ...previous, [field]: '' })) }
+  const changeCountry = (countryCode) => {
+    setForm((previous) => ({ ...previous, countryCode, destinations: [] }))
+    setErrors({})
+  }
+  const tripDestinations = form.destinations.map((city) => [city.name, countryName(form.countryCode)].filter(Boolean).join(', '))
   const validate = () => {
     const nextErrors = {}
-    if (currentStep === 0 && form.destinations.length === 0) nextErrors.destinations = 'Add at least one destination or choose a suggestion.'
+    if (currentStep === 0 && (!form.countryCode || form.destinations.length === 0)) nextErrors.destinations = 'Select a country and at least one city.'
     if (currentStep === 1) {
       if (!form.startDate) nextErrors.startDate = 'Choose a departure date.'
       else if (form.startDate < today) nextErrors.startDate = 'Departure date must be today or later.'
@@ -230,11 +308,16 @@ function TripPlanner() {
   const goNext = () => { if (validate()) setCurrentStep((step) => Math.min(steps.length - 1, step + 1)) }
   const goBack = () => { setErrors({}); setCurrentStep((step) => Math.max(0, step - 1)) }
   const submitTrip = async (activeSession = session) => {
+    if (!form.countryCode || !form.destinations.length) {
+      setErrors({ destinations: 'Select a country and at least one city.' })
+      setCurrentStep(0)
+      return
+    }
     if (editingId && !activeSession) {
       const trip = getTripById(editingId)
       if (!trip || trip.saved) { setErrors({ submit: 'This trip is no longer available for guest editing.' }); return }
       const updated = updateTrip(editingId, {
-        destinations: form.destinations,
+        destinations: tripDestinations,
         startDate: form.startDate,
         endDate: form.endDate,
         adults: form.adults,
@@ -252,7 +335,7 @@ function TripPlanner() {
         const trip = getTripById(editingId, activeSession.userId) || getTripById(editingId)
         const updatedLocalTrip = {
           ...trip,
-          destinations: form.destinations,
+          destinations: tripDestinations,
           startDate: form.startDate,
           endDate: form.endDate,
           adults: form.adults,
@@ -281,7 +364,8 @@ function TripPlanner() {
     setErrors({})
     try {
       const generated = await generateAiItinerary({
-        destination: form.destinations.join(' · '),
+        countryCode: form.countryCode,
+        destinations: form.destinations,
         startDate: form.startDate,
         endDate: form.endDate,
         currency: form.currency,
@@ -303,7 +387,7 @@ function TripPlanner() {
   }
 
   const stepContent = [
-    <DestinationStep key="destination" destinations={form.destinations} setDestinations={(destinations) => update('destinations', destinations)} error={errors.destinations} />,
+    <DestinationStep key="destination" countryCode={form.countryCode} setCountry={changeCountry} destinations={form.destinations} setDestinations={(destinations) => update('destinations', destinations)} error={errors.destinations} needsLegacyReview={Boolean(existingTrip?.destinations?.length)} />,
     <DatesStep key="dates" form={form} update={update} errors={errors} />,
     <TravellersStep key="travellers" form={form} update={update} />,
     <BudgetStep key="budget" form={form} update={update} />,
@@ -312,7 +396,7 @@ function TripPlanner() {
     <ReviewStep key="review" form={form} onEdit={(step) => setCurrentStep(step)} />,
   ]
 
-  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else submitTrip() }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div>{errors.submit && <p className="field-error" role="alert">{errors.submit}</p>}<div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit">Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit" disabled={isGenerating}><PlannerIcon name="spark" size={18} />{isGenerating ? 'Planning your trip…' : errors.submit ? 'Try again' : 'Generate My Trip'}</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> AI-assisted planning</span></footer>{authModalOpen && <GuestAuthModal title="Sign in to keep planning" onClose={() => setAuthModalOpen(false)} onAuthenticated={(authenticatedSession) => { setSession(authenticatedSession); setAuthModalOpen(false); void submitTrip(authenticatedSession) }} />}</div>
+  return <div className="trip-planner-page"><PlannerHeader currentStep={currentStep} onStepChange={(step) => { setErrors({}); setCurrentStep(step) }} /><main className="planner-layout"><section className="planner-form-column"><form onSubmit={(event) => { event.preventDefault(); if (currentStep < steps.length - 1) goNext(); else submitTrip() }} noValidate><div className="planner-step-content" key={currentStep}>{stepContent[currentStep]}</div>{errors.submit && <p className="field-error" role="alert">{errors.submit}</p>}<div className="planner-form-footer"><button className="planner-back-button" type="button" onClick={currentStep === 0 ? () => { window.location.href = '/' } : goBack}><PlannerIcon name="back" size={17} />{currentStep === 0 ? 'Back to home' : 'Back'}</button>{currentStep < steps.length - 1 ? <button className="planner-continue-button" type="submit" disabled={currentStep === 0 && (!form.countryCode || !form.destinations.length)}>Continue <PlannerIcon name="arrow" size={17} /></button> : <button className="planner-continue-button planner-generate-button" type="submit" disabled={isGenerating || (!editingId && form.destinations.length > 1)}><PlannerIcon name="spark" size={18} />{isGenerating ? 'Planning your trip…' : errors.submit ? 'Try again' : 'Generate My Trip'}</button>}</div></form></section><PlannerSidebar form={form} currentStep={currentStep} /></main><footer className="planner-bottom"><span>TripWise AI <i /> A little planning goes a long way.</span><span><PlannerIcon name="spark" size={13} /> AI-assisted planning</span></footer>{authModalOpen && <GuestAuthModal title="Sign in to keep planning" onClose={() => setAuthModalOpen(false)} onAuthenticated={(authenticatedSession) => { setSession(authenticatedSession); setAuthModalOpen(false); void submitTrip(authenticatedSession) }} />}</div>
 }
 
 export default TripPlanner

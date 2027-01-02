@@ -124,10 +124,16 @@ export async function duplicateUserTrip(userId, trip) {
   return createUserTrip(userId, { ...trip, name: `Copy of ${trip.name}`, status: 'saved' })
 }
 
-export async function generateAiItinerary({ destination, startDate, endDate, currency, budgetLevel, preferences }) {
+export async function searchCityOptions(countryCode, query, signal) {
+  const params = new URLSearchParams({ countryCode, query })
+  const response = await apiRequest('ai/cities?' + params, { auth: false, signal })
+  return response?.data?.cities || []
+}
+
+export async function generateAiItinerary({ destination, countryCode, destinations, startDate, endDate, currency, budgetLevel, preferences }) {
   const response = await apiRequest('ai/itineraries/generate', {
     method: 'POST',
-    body: { destination, startDate, endDate, currency, budgetLevel, preferences },
+    body: { destination, countryCode, destinations, startDate, endDate, currency, budgetLevel, preferences },
   })
   return response?.data?.itinerary
 }

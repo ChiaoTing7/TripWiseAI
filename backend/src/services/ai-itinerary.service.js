@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { env } from '../config/env.js'
 import { ApiError } from './api-error.js'
+import { fetchGeoapifyJson } from './geoapify.service.js'
+import { validateCitySelection } from './city.service.js'
 
 const activitySchema = {
   type: 'object',
@@ -242,39 +244,6 @@ async function searchGooglePlace(query, destination) {
     address: place.formattedAddress,
     latitude,
     longitude,
-  }
-}
-
-const GEOAPIFY_REQUEST_TIMEOUT_MS = 10_000
-
-async function fetchGeoapifyJson(url, operation) {
-  const controller = new AbortController()
-  let timedOut = false
-  const timeoutId = setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, GEOAPIFY_REQUEST_TIMEOUT_MS)
-
-  try {
-    let response
-    try {
-      response = await fetch(url, { signal: controller.signal })
-    } catch {
-      console.warn(`[Geoapify] ${operation} ${timedOut ? `timed out after ${GEOAPIFY_REQUEST_TIMEOUT_MS}ms` : 'request failed'}.`)
-      return { ok: false }
-    }
-    if (!response.ok) {
-      console.warn(`[Geoapify] ${operation} failed with HTTP ${response.status}.`)
-      return { ok: false }
-    }
-    try {
-      return { ok: true, payload: await response.json() }
-    } catch {
-      console.warn(`[Geoapify] ${operation} ${timedOut ? `timed out after ${GEOAPIFY_REQUEST_TIMEOUT_MS}ms` : 'returned an unreadable response'}.`)
-      return { ok: false }
-    }
-  } finally {
-    clearTimeout(timeoutId)
   }
 }
 
@@ -914,7 +883,15 @@ export async function modifyItinerary(input) {
 }
 
 export async function generateItinerary(input) {
-  const request = validateRequest(input)
+  let generationInput = input
+  if (input && (input.destinations !== undefined || input.countryCode !== undefined)) {
+    const cities = await validateCitySelection(input.countryCode, input.destinations)
+    if (cities.length > 1) {
+      throw new ApiError(422, 'Multi-city itinerary generation is not available yet. Choose one city to generate a trip.', 'MULTI_CITY_GENERATION_NOT_AVAILABLE')
+    }
+    generationInput = { ...input, destination: `${cities[0].name}, ${cities[0].country}` }
+  }
+  const request = validateRequest(generationInput)
   const placeContext = await searchGeoapifyPlanningPlaces(request.destination, request.preferences.interests || [])
   const { output: generated, provider } = await requestStructuredOutput({
     name: 'tripwise_itinerary',

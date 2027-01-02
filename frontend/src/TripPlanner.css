@@ -1,4 +1,21 @@
 .trip-planner-page { min-height: 100vh; background: var(--paper); color: var(--ink); }
+.destination-entry select { width: 100%; min-height: 52px; border: 0; outline: 0; background: transparent; color: var(--ocean); font: inherit; font-size: 12px; }
+.city-options, .city-route-list { display: grid; gap: 7px; }
+.city-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.city-options button, .city-route-list li { min-width: 0; display: flex; align-items: center; gap: 9px; padding: 10px 12px; border: 1px solid #dce2d8; background: #fcfbf7; color: #426156; font-size: 11px; }
+.city-options button { justify-content: space-between; text-align: left; cursor: pointer; }
+.city-options button:hover { background: #edf2e9; }
+.city-options small, .city-route-list small { display: block; margin-top: 3px; color: #78877c; font-size: 9px; }
+.city-route-list { margin: 0; padding: 0; list-style: none; }
+.city-route-list li { cursor: grab; }
+.city-route-name { flex: 1; }
+.city-drag-handle { display: grid; grid-template-columns: repeat(2, 3px); grid-template-rows: repeat(2, 3px); gap: 3px; padding: 4px; color: #789082; cursor: grab; }
+.city-drag-handle i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+.city-route-list li:active, .city-route-list li:active .city-drag-handle { cursor: grabbing; }
+.city-search-help { margin: 7px 0 0; color: #78877c; font-size: 10px; }
+.city-limit-message { margin: 0; padding: 12px 14px; border: 1px solid #d8e0d5; background: #edf2e9; color: #527461; font-size: 11px; line-height: 1.6; }
+.city-route-list button, .city-view-all { border: 0; background: transparent; color: #527461; cursor: pointer; }
+.city-route-list button:disabled, .planner-continue-button:disabled { opacity: .45; cursor: not-allowed; }
 .planner-header { padding: 0 max(44px,calc((100vw - 1240px)/2)); border-bottom: 1px solid var(--line); background: rgba(247,246,240,.96); }
 .planner-header-inner { min-height: 75px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .planner-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ocean); font-family: var(--display); font-size: 19px; font-weight: 800; letter-spacing: -.9px; text-decoration: none; }

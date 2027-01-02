@@ -1,4 +1,10 @@
 import * as aiItineraryService from '../services/ai-itinerary.service.js'
+import { searchCities } from '../services/city.service.js'
+
+export async function getCities(request, response) {
+  const cities = await searchCities(request.query.countryCode, request.query.query)
+  response.status(200).json({ data: { cities } })
+}
 
 export async function generateItinerary(request, response) {
   try {
